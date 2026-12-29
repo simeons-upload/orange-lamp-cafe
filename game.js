@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {load,build,probes,U} from './world.js';
 import {createPipeline,guessQuality} from './post.js';
-import {createLife} from './life.js';import {loadPeople} from './people.js';import {createAudio} from './audio.js';import {Player,HeldCup,push} from './player.js';
+import {createHands} from './hands.js';import {createLife} from './life.js';import {loadPeople} from './people.js';import {createAudio} from './audio.js';import {Player,HeldCup,push} from './player.js';
 const $=i=>document.getElementById(i),cv=$('c'),touch=matchMedia('(pointer:coarse)').matches;if(touch)document.body.classList.add('touch');
 const R=new T.WebGLRenderer({canvas:cv,antialias:false,powerPreference:'high-performance'});
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(66,1,.05,400);cam.rotation.order='YXZ';
@@ -13,7 +13,7 @@ const DR=[['Flat white','#c98a55'],['Cappuccino','#ecd0a8'],['Espresso','#3a2a22
 const toW=(x,y,z)=>new T.Vector3(x,z,-y); // plan metres -> three
 let mute=false;
 // ------------------------------------------------ drink
-const cupG=new T.Group();let cupLiquid;
+let cupG,HD,take=null,leave=0,tap=null; // hands.js: mug, hand and sleeve; take = picking the cup up, leave = lowering the empty cup, tap = finger on the order screen
 const surf={};function surface(i){ // what is in the cup, painted once per drink: crema, milk foam, latte art, cocoa dust
   if(surf[i])return surf[i];const c=document.createElement('canvas');c.width=c.height=512;const g=c.getContext('2d');let n=7+i*13;const rnd=()=>(n=n*16807%2147483647)/2147483647,TAU=Math.PI*2;
   const[edge,mid,core]=[['#6b3a19','#a9682f','#b8763a'],['#8a5426','#d9b283','#f0dfc6'],['#7a4517','#9a5d22','#43210f'],['#4a2413','#6b3a22','#7a4529']][i],a=g.createRadialGradient(256,256,20,256,256,256);a.addColorStop(0,core);a.addColorStop(i===2?.55:.78,i===2?core:mid);a.addColorStop(i===2?.8:.93,mid);a.addColorStop(1,edge);g.fillStyle=a;g.fillRect(0,0,512,512);
@@ -25,22 +25,19 @@ const surf={};function surface(i){ // what is in the cup, painted once per drink
   if(i===3){g.strokeStyle='#e9d2b8';g.lineCap='round';g.filter='blur(3px)';g.globalAlpha=.8;g.lineWidth=15;g.beginPath();for(let t=0;t<15;t+=.12){const q=18+t*11;g.lineTo(256+q*Math.cos(t),256+q*Math.sin(t))}g.stroke();g.globalAlpha=1;g.filter='none'}
   g.strokeStyle='#ffffff';g.lineWidth=1.2;for(let j=0;j<70;j++){const t=rnd()*TAU,q=222+rnd()*26;g.globalAlpha=.10+rnd()*.22;g.beginPath();g.arc(256+q*Math.cos(t),256+q*Math.sin(t),1.5+rnd()*5,0,TAU);g.stroke()}
   const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;return surf[i]=t}
-function makeCup(){const lt=(p,s=36)=>new T.LatheGeometry(p.map(a=>new T.Vector2(...a)),s),m=(c,r)=>new T.MeshStandardMaterial({color:c,roughness:r,envMapIntensity:1.0});
-  const body=m('#d8d2c6',.25);body.side=T.DoubleSide;cupG.add(new T.Mesh(lt([[0,.004],[.03,.004],[.038,.003],[.045,.018],[.0455,.05],[.044,.09],[.0405,.09],[.04,.03],[0,.01]]),body),new T.Mesh(lt([[.0442,.088],[.0435,.091],[.041,.091],[.0402,.088]]),m('#6d4a35',.3)));
-  const c=new T.CatmullRomCurve3(Array.from({length:9},(_,i)=>new T.Vector3(.041+.040*Math.sin(Math.PI*i/8)**.75,.046+.029*Math.cos(Math.PI*i/8),0)));cupG.add(new T.Mesh(new T.TubeGeometry(c,24,.0062,10),body));
-  cupLiquid=new T.Mesh(new T.CircleGeometry(.0405,36),m('#c98a55',.35));cupLiquid.rotation.x=-Math.PI/2;cupLiquid.position.y=.078;cupG.add(cupLiquid);
-  cupG.visible=false;scene.add(cupG)}
+function makeCup(){HD=createHands(R,U,Math.min(8,R.capabilities.getMaxAnisotropy()));cupG=HD.cup;scene.add(HD.cup,HD.arm);HD.warm(cam,scene).catch(e=>console.warn('hands',e))}
+const near=(x,y,r)=>{const dx=P.x-x,dy=P.y-y,l=Math.hypot(dx,dy)||1,t=push(L,x+dx/l*Math.min(l,r),y+dy/l*Math.min(l,r),.22);return{x:t[0],y:t[1],d:Math.hypot(t[0]-x,t[1]-y)}}; // half a step closer, so that an arm reaches
 const panel=()=>$('menu').classList.contains('on')||$('gfx').classList.contains('on');
 const goal=t=>{$('goal').textContent=t};
-function order(i){$('menu').classList.remove('on');drink={n:DR[i][0],s:'brew',t:5.5,left:4};cupLiquid.material.map=surface(i);cupLiquid.material.color.set('#fff');cupLiquid.material.needsUpdate=true;cupLiquid.position.y=.078;goal(`Your ${drink.n.toLowerCase()} is on its way. Listen for the bell at the counter.`);A?.brew(5.5);life.brew(5.5);life.order(drink.n,false);cv.focus();lock()}
+function order(i){$('menu').classList.remove('on');drink={n:DR[i][0],s:'brew',t:5.5,left:4};HD.drink(i);HD.level(.078);leave=0;{const K=L.points.kiosk,g=near(K[0],K[1],.62);if(!P.seat&&HD.ok&&g.d<.95){const o=toW(P.x,P.y,P.view.z),d=toW(K[0],K[1],K[2]).sub(o).normalize(),h=new T.Raycaster(o,d,.05,2).intersectObjects(scene.children.filter(m=>m.isMesh&&m.userData.m==='screen'))[0];tap={t:0,g,at:h?h.point:null}}}goal(`Your ${drink.n.toLowerCase()} is on its way. Listen for the bell at the counter.`);A?.brew(5.5);life.brew(5.5);life.order(drink.n,false);cv.focus();lock()}
 DR.forEach(([n,c],i)=>{const b=document.createElement('button');b.innerHTML='<b></b><span></span>';b.firstChild.style.background=c;b.lastChild.textContent=n;b.onclick=()=>order(i);$('card').append(b)});
 {const b=document.createElement('button');b.innerHTML='<b></b><span>Maybe later</span>';b.onclick=()=>{$('menu').classList.remove('on');lock()};$('card').append(b)}
-const sip=()=>{if(drink?.s!=='hold'||H.sipping||P.busy)return;H.sip({lips:()=>{A?.sip();drink.left--;cupLiquid.position.y-=.015},done:()=>{if(drink&&!drink.left){drink=null;cupG.visible=false;life.setCup(null);life.order(null);A?.down();goal('Lovely. Order another at the screens, or keep exploring.')}}})};
+const sip=()=>{if(drink?.s!=='hold'||H.sipping||P.busy)return;H.sip({lips:()=>{A?.sip();drink.left--;HD.level(HD.liquid.position.y-.015)},done:()=>{if(drink&&!drink.left){drink=null;leave=.001;life.setCup(null);life.order(null);A?.down();goal('Lovely. Order another at the screens, or keep exploring.')}}})};
 function find(){ // what the player could use now
   const fx=Math.cos(P.yaw),fy=Math.sin(P.yaw),look=(x,y,r,d=.72)=>{const dx=x-P.x,dy=y-P.y,l=Math.hypot(dx,dy);return l<r&&(l<.35||(dx*fx+dy*fy)/l>d)?l:0},K=L.points.kiosk,U_=L.points.pickup;
   if(P.busy)return null;if(P.seat)return drink?.s==='hold'?{t:'Take a sip',f:sip}:{t:'Stand up',f:stand};
   if(!drink&&look(K[0],K[1],1.9))return{t:'Order a drink',f:()=>{document.exitPointerLock?.();$('menu').classList.add('on');$('card').querySelector('button').focus()}};
-  if(drink?.s==='ready'&&look(U_[0],U_[1],1.9))return{t:`Take your ${drink.n.toLowerCase()}`,f:()=>{drink.s='hold';H.hide();A?.cup();life.order(null);goal('Find a seat you like and sit down with your drink.')}};
+  if(drink?.s==='ready'&&look(U_[0],U_[1],1.9))return{t:`Take your ${drink.n.toLowerCase()}`,f:()=>{drink.s='hold';H.hide();const g=near(U_[0],U_[1],.5);if(HD.ok&&g.d<.72&&!calm){take={t:0,g,tilt:0,want:Math.min(0,-.66-P.pitch)};H.shown=1}else A?.cup();life.order(null);goal('Find a seat you like and sit down with your drink.')}};
   let b=null,bd=9;for(const s of L.seats){const l=look(s[0],s[1],1.45,.8);if(l&&l<bd){bd=l;b=s}}
   return b?{t:'Sit down',f:()=>sit(b)}:null}
 function sit(s){P.sit(s);if(drink?.s==='hold')goal('Take your time. Press E to sip, walk to stand up.')}
@@ -79,19 +76,29 @@ function place(){
   if(P.dbg){const[p,y,t,f]=P.dbg;cam.position.copy(toW(...p));cam.rotation.set(t*Math.PI/180,-y*Math.PI/180,0);cam.fov=2*Math.atan(.5/(f*cam.aspect))*180/Math.PI;cam.updateProjectionMatrix();return}
   if(!run){const t=calm?0:time*.05;const x=2.75+Math.sin(t)*.25,y=1.95+Math.cos(t)*.15;cam.position.copy(toW(x,y,1.55));const a=2.3+Math.sin(t*1.3)*.10;cam.rotation.set(-.015,a-Math.PI/2,0);return}
   const v=P.view;cam.position.copy(toW(v.x,v.y,v.z));cam.rotation.set(v.pitch,v.yaw-Math.PI/2,v.roll)}
-const v1=new T.Vector3(),cq=new T.Quaternion(),ce=new T.Euler(0,0,0,'YXZ'),cp0=new T.Vector3(),cvel=new T.Vector3();
+const v1=new T.Vector3(),v2=new T.Vector3(),cq=new T.Quaternion(),c2=new T.Quaternion(),ce=new T.Euler(0,0,0,'YXZ'),cp0=new T.Vector3(),cvel=new T.Vector3(),ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*t*(t*(6*t-15)+10)},TK=.72,TL=.66; // seconds until the grip is closed, seconds to lift
+function glide(g,dt){const k=1-Math.exp(-dt*7);P.x+=(g.x-P.x)*k;P.y+=(g.y-P.y)*k}
+function held(dt){ // cup in the hand: it follows the head, but looks at the floor or the ceiling leave it where an arm can be
+  H.update(dt,P);const p=P.view.pitch,m=Math.max(-.55,Math.min(.45,p)),h=[...H.pos],hw=Math.tan(cam.fov*Math.PI/360)*cam.aspect*.43;h[0]*=Math.min(1,Math.max(.3,(hw-.105)/.172))*(1-H.k)+H.k;h[1]-=.34*ease((1-P.zoom)*2)+.30*ease(leave/.75);
+  cq.setFromEuler(ce.set(m+(p-m)*H.k,P.view.yaw-Math.PI/2,P.view.roll));cupG.position.set(...h).applyQuaternion(cq).add(cam.position);
+  cupG.quaternion.setFromEuler(ce.set(0,P.yaw-Math.PI/2,0)).multiply(cq.setFromEuler(ce.set(...H.rot)));HD.liquid.rotation.set(-Math.PI/2+H.liquid[0]-H.rot[0]*.55*(H.sipping?1:0),H.liquid[1],0)}
+function hand(dt,mode,k,at,stand){HD.update(dt,{stand,cam,yaw:P.yaw,pitch:P.pitch,mode,k,at,sun:pipe?.sunShadow})}
 function cup(dt){
+  if(leave>0&&!drink){leave+=dt;if(leave>.8){leave=0;cupG.visible=false}else{held(dt);cupG.updateMatrixWorld();hand(dt,'hold');return}}
+  if(tap&&(tap.t+=dt/.95)<1&&tap.at&&!P.seat){glide(tap.g,dt);hand(dt,'tap',tap.t,tap.at)}else{tap=null;if(drink?.s!=='hold')hand(dt,'none',0,null,drink?.s==='ready')}
   if(!drink||drink.s==='brew'){cupG.visible=false;if(drink&&(drink.t-=dt)<=0){drink.s='ready';A?.bell();life.order(drink.n,true);goal(`${drink.n} ready. Pick it up at the counter, next to the glass fridge.`)}return}
-  cp0.copy(cupG.position);
-  if(drink.s==='ready'){const p=L.points.pickup;cupG.position.copy(toW(p[0],p[1],p[2]));cupG.quaternion.identity();cvel.set(0,0,0)}
-  else{H.update(dt,P);cupG.position.set(...H.pos).applyQuaternion(cam.quaternion).add(cam.position);cq.setFromEuler(ce.set(0,P.yaw-Math.PI/2,0));cupG.quaternion.copy(cq);cq.setFromEuler(ce.set(...H.rot));cupG.quaternion.multiply(cq);cupLiquid.rotation.set(-Math.PI/2+H.liquid[0]-H.rot[0]*.55*(H.sipping?1:0),H.liquid[1],0);if(cupG.visible&&dt>0)cvel.copy(cupG.position).sub(cp0).divideScalar(dt).clampLength(0,3)}
-  if(!drink){cupG.visible=false;return}
-  cupG.visible=true;cupG.updateMatrixWorld();life.setCup(v1.set(0,.09,0).applyMatrix4(cupG.matrixWorld),drink.left/4*(H.sipping?.5:1),cvel)}
-export function frame(dt){time+=dt;if(run){if(panel())Object.assign(P.input,{f:0,r:0,turn:0});else move(dt);P.update(dt);A.update(dt,P.view)}P.zoom+=(P.zt-P.zoom)*Math.min(1,dt*9);const f=2*Math.atan(Math.tan((cam.aspect<1?78:62)*Math.PI/360)*P.zoom)*180/Math.PI;if(Math.abs(f-cam.fov)>.001){cam.fov=f;cam.updateProjectionMatrix()}
+  cp0.copy(cupG.position);const p=L.points.pickup,p0=toW(p[0],p[1],p[2]);if(take&&Math.hypot(P.x-p[0],P.y-p[1])>1.5){take=null;H.hide()}
+  if(drink.s==='ready'){cupG.position.copy(p0);cupG.quaternion.setFromEuler(ce.set(0,-.55,0));HD.liquid.rotation.set(-Math.PI/2,0,0);cvel.set(0,0,0)}
+  else{held(dt);if(!drink){cupG.updateMatrixWorld();hand(dt,'hold');return} // the last sip has just ended
+    if(take){const t0=take.t;take.t+=dt;const u=ease((take.t-TK)/TL),q=take.want*ease(take.t/.6)*(1-ease((take.t-TK)/TL));P.pitch+=q-take.tilt;take.tilt=q;if(take.t<TK+.1)glide(take.g,dt);if(t0<TK&&take.t>=TK)A?.cup();
+      v2.copy(p0).lerp(cupG.position,u);v2.y+=.05*Math.sin(Math.PI*Math.min(1,u*1.4))*(u<.72?1:0);cupG.position.copy(v2);c2.setFromEuler(ce.set(0,-.55,0));cupG.quaternion.copy(c2.slerp(cupG.quaternion,u));if(take.t>TK+TL)take=null}
+    if(cupG.visible&&dt>0)cvel.copy(cupG.position).sub(cp0).divideScalar(dt).clampLength(0,3)}
+  cupG.visible=true;cupG.updateMatrixWorld();if(drink.s==='hold')take?hand(dt,'take',take.t,null,take.t<TK):hand(dt,'hold');life.setCup(v1.set(0,.09,0).applyMatrix4(cupG.matrixWorld),drink.left/4*(H.sipping?.5:1),cvel)}
+export function frame(dt){time+=dt;if(run){if(panel())Object.assign(P.input,{f:0,r:0,turn:0});else move(dt);if((take&&take.t<TK)||(tap&&tap.t<.6))Object.assign(P.input,{f:0,r:0,turn:0});P.update(dt);A.update(dt,P.view)}P.zoom+=(P.zt-P.zoom)*Math.min(1,dt*9);const f=2*Math.atan(Math.tan((cam.aspect<1?78:62)*Math.PI/360)*P.zoom)*180/Math.PI;if(Math.abs(f-cam.fov)>.001){cam.fov=f;cam.updateProjectionMatrix()}
   place();cam.updateMatrixWorld();cup(dt);U.sunV.value.copy(W.sun).transformDirection(cam.matrixWorldInverse);people?.update(dt,run?{x:P.view.x,y:P.view.y,eye:P.view.z}:{x:99,y:99,eye:1.6},cam);life.update(dt,run?{x:P.view.x,y:P.view.y,eye:P.view.z,yaw:P.yaw}:null);
   P.sk=(P.sk||0)+((P.seat?1:0)-(P.sk||0))*Math.min(1,dt*4);
   if(run){inter=find();$('act').classList.toggle('on',!!inter);$('dot').classList.toggle('hit',!!inter);if(inter){const t=(touch?'':'E  ')+inter.t;if($('act').textContent!==t)$('act').textContent=t}}
-  pipe.render(dt,{zoom:P.zoom,seat:P.sk,held:drink?.s==='hold'?.62:0,cut:!!P.dbg&&!dt})}
+  pipe.render(dt,{zoom:P.zoom,seat:P.sk,held:(drink?.s==='hold'&&!(take&&take.t<TK))||leave?.62:0,cut:!!P.dbg&&!dt})}
 function loop(now){requestAnimationFrame(loop);if(document.hidden){pipe.pause();return}const dt=pipe.tick(now);if(dt)frame(dt)}
 (async()=>{try{
   const bar=$('go').querySelector('i'),lab=$('go').querySelector('span'),D=await load(p=>{bar.style.width=Math.min(100,p*100)+'%';lab.textContent='Loading '+Math.min(99,Math.round(p*100))+'%'});
@@ -107,5 +114,5 @@ function loop(now){requestAnimationFrame(loop);if(document.hidden){pipe.pause();
   pipe=createPipeline(R,scene,cam,{world:W,U,sun:W.sun,maxLit:L.maxLit,touch,dust:false,quality:gfx?gfx-1:undefined,onQuality:n=>{gfxAuto=n;life.setQuality(n)}});gfxAuto=gfx?guessQuality(R.getContext(),touch):pipe.quality;pipe.fixed=gfx>0;life.setQuality(pipe.quality);addEventListener('resize',size);size();frame(.016);lab.textContent='Walk in';bar.style.width='0';$('go').disabled=false;$('go').focus();
   const CAMS={wide:[[2.6,.6,1.62],-28,-3,.62],counter:[[-.2,3.4,1.6],4,-4,.75],lounge:[[-2.6,2.0,1.6],-112,-5,.62],garden:[[-10.6,.4,1.6],-72,-4,.6],table:[[.05,-.18,1.12],-8,-42,1],entrance:[[.8,4.6,1.62],28,-2,.62],lamps:[[-.6,-.2,1.5],8,22,.62],kitchen:[[-3.9,4.4,1.6],12,-3,.62]};
   const shoot=async(names=Object.keys(CAMS),w=1280,h=720,n=24)=>{pipe.setSize(w,h,1);for(const c of names){P.dbg=CAMS[c]||P.dbg;frame(0);for(let i=1;i<n;i++)frame(.016);const b=await new Promise(r=>cv.toBlob(r));await fetch('/save/'+c+'.png',{method:'POST',body:b})}P.dbg=null;size();return names.length};
-  if(location.hostname==='localhost')Object.assign(window,{__g:{shoot,CAMS,U,P,L,W,R,pipe,scene,cam,frame,keys,life,people,A,H,setQ:n=>{pipe.setQuality(n);life.setQuality(n)},find,push:(x,y,r)=>push(L,x,y,r),get drink(){return drink},get inter(){return inter},order,use}});requestAnimationFrame(loop)
+  if(location.hostname==='localhost')Object.assign(window,{__g:{shoot,CAMS,U,P,L,W,R,pipe,scene,cam,frame,keys,life,people,A,H,setQ:n=>{pipe.setQuality(n);life.setQuality(n)},find,push:(x,y,r)=>push(L,x,y,r),HD,get take(){return take},get tap(){return tap},get drink(){return drink},get inter(){return inter},order,use}});requestAnimationFrame(loop)
 }catch(e){console.error(e);$('go').querySelector('span').textContent='Could not load the café';}})();
