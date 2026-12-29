@@ -190,6 +190,10 @@ export function build(scene,{L,tex,B},maxAniso){
     const u16=new Uint16Array(vb.buffer),i8=new Int8Array(vb.buffer),n=c.nv,p=new Float32Array(n*3),uv=new Float32Array(n*2),nr=new Int8Array(n*4),l2=c.lit==='lm'?new Uint16Array(n*2):null,lt=c.lit==='v'?new Uint8Array(n*4):null;
     for(let i=0;i<n;i++){const s=i*10,b=i*20;for(let k=0;k<3;k++)p[i*3+k]=c.lo[k]+u16[s+k]/65535*c.ext[k];nr[i*4]=i8[b+8];nr[i*4+1]=i8[b+9];nr[i*4+2]=i8[b+10];uv[i*2]=c.u0[0]+u16[s+6]/65535*c.ue[0];uv[i*2+1]=c.u0[1]+u16[s+7]/65535*c.ue[1];
       if(l2){l2[i*2]=u16[s+8];l2[i*2+1]=u16[s+9]}if(lt){lt[i*4]=vb[b+16];lt[i*4+1]=vb[b+17];lt[i*4+2]=vb[b+18]}}
+    if(L.mats[c.m].vary){ // every separate piece takes its own part of the picture: vertices in the same place or the same triangle belong together
+      const ix=new Uint32Array(ib.buffer),f=new Uint32Array(n),at=new Map(),top=i=>{while(f[i]!==i)i=f[i]=f[f[i]];return i};for(let i=0;i<n;i++){const s=i*10,k=(u16[s]*65536+u16[s+1])*65536+u16[s+2],q=at.get(k);f[i]=q===undefined?i:q;if(q===undefined)at.set(k,i)}
+      for(let i=0;i<ix.length;i+=3){const a=top(ix[i]);f[top(ix[i+1])]=a;f[top(ix[i+2])]=a}
+      const at2=new Map();for(let i=0;i<n;i++){const r=top(i);let o=at2.get(r);if(!o){const h=Math.sin(p[r*3]*12.9898+p[r*3+1]*37.719+p[r*3+2]*78.233)*43758.5453,k=Math.sin(h)*24634.6345;at2.set(r,o=[h-Math.floor(h),k-Math.floor(k)])}uv[i*2]+=o[0]*3;uv[i*2+1]+=o[1]*3}}
     const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(p,3));g.setAttribute('normal',new T.InterleavedBufferAttribute(new T.InterleavedBuffer(nr,4),3,0,true));g.setAttribute('uv',new T.BufferAttribute(uv,2));
     if(l2)g.setAttribute('uv1',new T.BufferAttribute(l2,2,true));if(lt)g.setAttribute('lit',new T.InterleavedBufferAttribute(new T.InterleavedBuffer(lt,4),3,0,true));
     g.setIndex(new T.BufferAttribute(n<65536?new Uint16Array(new Uint32Array(ib.buffer)):new Uint32Array(ib.buffer),1));

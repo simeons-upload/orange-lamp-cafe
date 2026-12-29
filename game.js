@@ -1,14 +1,14 @@
 import * as T from 'three';
 import {load,build,probes,U} from './world.js';
 import {createPipeline} from './post.js';
-import {createLife} from './life.js';import {createAudio} from './audio.js';import {Player,HeldCup,push} from './player.js';
+import {createLife} from './life.js';import {loadPeople} from './people.js';import {createAudio} from './audio.js';import {Player,HeldCup,push} from './player.js';
 const $=i=>document.getElementById(i),cv=$('c'),touch=matchMedia('(pointer:coarse)').matches;if(touch)document.body.classList.add('touch');
 const R=new T.WebGLRenderer({canvas:cv,antialias:false,powerPreference:'high-performance'});
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(66,1,.05,400);cam.rotation.order='YXZ';
 // the frame pipeline (post.js) picks its quality from the graphics chip and holds 60 fps by itself
 let pipe;const size=()=>{pipe.setSize(innerWidth,innerHeight,devicePixelRatio||1)};
 // ------------------------------------------------ player
-const calm=matchMedia('(prefers-reduced-motion:reduce)').matches,keys={};let P={zoom:1,zt:1},A=null,H=new HeldCup({calm}),life=null,L,W,run=false,drink=null,inter=null,time=0;
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches,keys={};let P={zoom:1,zt:1},A=null,H=new HeldCup({calm}),life=null,people=null,L,W,run=false,drink=null,inter=null,time=0;
 const DR=[['Flat white','#c98a55'],['Cappuccino','#ecd0a8'],['Espresso','#3a2a22'],['Hot cocoa','#8a3b2c']];
 const toW=(x,y,z)=>new T.Vector3(x,z,-y); // plan metres -> three
 let mute=false;
@@ -76,7 +76,7 @@ function cup(dt){
   if(!drink){cupG.visible=false;return}
   cupG.visible=true;cupG.updateMatrixWorld();life.setCup(v1.set(0,.09,0).applyMatrix4(cupG.matrixWorld),drink.left/4*(H.sipping?.5:1),cvel)}
 export function frame(dt){time+=dt;if(run){if($('menu').classList.contains('on'))Object.assign(P.input,{f:0,r:0,turn:0});else move(dt);P.update(dt);A.update(dt,P.view)}P.zoom+=(P.zt-P.zoom)*Math.min(1,dt*9);const f=2*Math.atan(Math.tan((cam.aspect<1?78:62)*Math.PI/360)*P.zoom)*180/Math.PI;if(Math.abs(f-cam.fov)>.001){cam.fov=f;cam.updateProjectionMatrix()}
-  place();cam.updateMatrixWorld();cup(dt);U.sunV.value.copy(W.sun).transformDirection(cam.matrixWorldInverse);life.update(dt,run?{x:P.view.x,y:P.view.y,eye:P.view.z,yaw:P.yaw}:null);
+  place();cam.updateMatrixWorld();cup(dt);U.sunV.value.copy(W.sun).transformDirection(cam.matrixWorldInverse);people?.update(dt,run?{x:P.view.x,y:P.view.y,eye:P.view.z}:{x:99,y:99,eye:1.6},cam);life.update(dt,run?{x:P.view.x,y:P.view.y,eye:P.view.z,yaw:P.yaw}:null);
   P.sk=(P.sk||0)+((P.seat?1:0)-(P.sk||0))*Math.min(1,dt*4);
   if(run){inter=find();$('act').classList.toggle('on',!!inter);$('dot').classList.toggle('hit',!!inter);if(inter){const t=(touch?'':'E  ')+inter.t;if($('act').textContent!==t)$('act').textContent=t}}
   pipe.render(dt,{zoom:P.zoom,seat:P.sk,held:drink?.s==='hold'?.62:0,cut:!!P.dbg&&!dt})}
@@ -87,9 +87,11 @@ function loop(now){requestAnimationFrame(loop);if(document.hidden){pipe.pause();
   P=Object.assign(new Player(L,{calm}),{zoom:1,zt:1});A=createAudio({level:L});A.preload();P.on={step:(f,v,s)=>A.step(f,v,s),sit:()=>A.sit(),stand:()=>A.stand()};
   // reflections for everything but the floor: one light probe per room
   scene.environment=probes(R,scene,W,[cupG]);
+  // the people: their seats are taken, and nobody walks through them
+  people=await loadPeople({renderer:R,level:L,quality:touch?0:2});scene.add(people.group);L.circles.push(...people.colliders);{const t=new Set(people.seats);L.seats=L.seats.filter((_,i)=>!t.has(i))}
   life=createLife(scene,cam,L,U,{renderer:R,world:W,calm});
   pipe=createPipeline(R,scene,cam,{world:W,U,sun:W.sun,maxLit:L.maxLit,touch,dust:false,onQuality:n=>life.setQuality(n)});life.setQuality(pipe.quality);addEventListener('resize',size);size();frame(.016);lab.textContent='Walk in';bar.style.width='0';$('go').disabled=false;$('go').focus();
   const CAMS={wide:[[2.6,.6,1.62],-28,-3,.62],counter:[[-.2,3.4,1.6],4,-4,.75],lounge:[[-2.6,2.0,1.6],-112,-5,.62],garden:[[-10.6,.4,1.6],-72,-4,.6],table:[[.05,-.18,1.12],-8,-42,1],entrance:[[.8,4.6,1.62],28,-2,.62],lamps:[[-.6,-.2,1.5],8,22,.62],kitchen:[[-3.9,4.4,1.6],12,-3,.62]};
   const shoot=async(names=Object.keys(CAMS),w=1280,h=720,n=24)=>{pipe.setSize(w,h,1);for(const c of names){P.dbg=CAMS[c]||P.dbg;frame(0);for(let i=1;i<n;i++)frame(.016);const b=await new Promise(r=>cv.toBlob(r));await fetch('/save/'+c+'.png',{method:'POST',body:b})}P.dbg=null;size();return names.length};
-  if(location.hostname==='localhost')Object.assign(window,{__g:{shoot,CAMS,U,P,L,W,R,pipe,scene,cam,frame,keys,life,A,H,setQ:n=>{pipe.setQuality(n);life.setQuality(n)},find,push:(x,y,r)=>push(L,x,y,r),get drink(){return drink},get inter(){return inter},order,use}});requestAnimationFrame(loop)
+  if(location.hostname==='localhost')Object.assign(window,{__g:{shoot,CAMS,U,P,L,W,R,pipe,scene,cam,frame,keys,life,people,A,H,setQ:n=>{pipe.setQuality(n);life.setQuality(n)},find,push:(x,y,r)=>push(L,x,y,r),get drink(){return drink},get inter(){return inter},order,use}});requestAnimationFrame(loop)
 }catch(e){console.error(e);$('go').querySelector('span').textContent='Could not load the café';}})();
