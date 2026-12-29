@@ -1,0 +1,93 @@
+{
+"step": [
+"step01.mp3",
+"step02.mp3",
+"step03.mp3",
+"step04.mp3",
+"step05.mp3",
+"step06.mp3",
+"step07.mp3",
+"step08.mp3",
+"step09.mp3",
+"step10.mp3",
+"step11.mp3",
+"step12.mp3"
+],
+"soft": [
+"soft1.mp3",
+"soft2.mp3",
+"soft3.mp3"
+],
+"cup": [
+"cup1.mp3",
+"cup2.mp3",
+"cup3.mp3",
+"cup4.mp3",
+"cup5.mp3",
+"cup6.mp3"
+],
+"cutlery": [
+"cutlery1.mp3",
+"cutlery2.mp3",
+"cutlery3.mp3",
+"cutlery4.mp3",
+"cutlery5.mp3"
+],
+"down": [
+"down1.mp3",
+"down2.mp3",
+"down3.mp3"
+],
+"stir": [
+"stir.mp3"
+],
+"knock": [
+"knock.mp3"
+],
+"bell": [
+"bell.mp3"
+],
+"grinder": [
+"grinder.mp3"
+],
+"espresso": [
+"espresso.mp3"
+],
+"steam": [
+"steam.mp3"
+],
+"chair": [
+"chair1.mp3",
+"chair2.mp3",
+"chair3.mp3"
+],
+"sit": [
+"sit1.mp3",
+"sit2.mp3"
+],
+"rise": [
+"rise.mp3"
+],
+"door": [
+"door.mp3"
+],
+"sip": [
+"sip.mp3"
+],
+"chatter": [
+"chatter.mp3"
+],
+"table": [
+"table1.mp3",
+"table2.mp3"
+],
+"room": [
+"room.mp3"
+],
+"street": [
+"street.mp3"
+],
+"jazz": [
+"jazz.mp3"
+]
+}

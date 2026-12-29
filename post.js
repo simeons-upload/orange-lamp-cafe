@@ -10,8 +10,8 @@ import * as T from 'three';
 // mp: most internal pixels (millions); dpr: cap for the canvas; min: lowest internal scale; refl: mirror width in px
 export const TIERS=[
   {mp:.62,dpr:1.25,min:.45,refl:0,  shafts:0,ao:0,dof:0,bloom:4,rs:2},
-  {mp:1.0,dpr:1.5, min:.50,refl:480,shafts:7,ao:6,dof:1,bloom:5,rs:2},
-  {mp:3.2,dpr:2,   min:.55,refl:960,shafts:12,ao:10,dof:1,bloom:6,rs:4}];
+  {mp:1.7,dpr:1.5, min:.62,refl:480,shafts:7,ao:6,dof:1,bloom:5,rs:2},
+  {mp:8.4,dpr:2,   min:.60,refl:1280,shafts:12,ao:10,dof:1,bloom:6,rs:4}];
 export function guessQuality(gl,touch=false){
   const e=gl.getExtension('WEBGL_debug_renderer_info'),n=String((e&&gl.getParameter(e.UNMASKED_RENDERER_WEBGL))||gl.getParameter(gl.RENDERER)||'');
   if(touch||/swiftshader|llvmpipe|software|basic render|mali|adreno|powervr/i.test(n))return 0;
@@ -23,6 +23,7 @@ export function guessQuality(gl,touch=false){
 
 // ------------------------------------------------------------------ frame governor: holds the frame rate by changing the internal scale
 // No WebGL in here, so it can be tested on its own (see test_governor.mjs).
+export const FLOOR=48; // frames per second the picture may cost; faster chips still run at the full refresh rate
 export class Governor{
   constructor({min=.5,max=1,start}={}){this.min=min;this.max=max;this.scale=start??max;this.hz=0;this.div=1;this.iv=[];this.win=[];this.gpu=0;this.calm=0;this.back=6;this.hold=0;this.probe=0;this.fail=0;this.cpu=0;this.last=0;this.next=0;this.lower=false}
   limits(min,max){this.min=min;this.max=max;this.scale=Math.min(max,Math.max(min,this.scale))}
@@ -38,11 +39,11 @@ export class Governor{
     const dt=now-this.drawn;this.drawn=now;this.push(dt);return Math.min(.05,dt/1000)}
   sample(ms){this.gpu=this.gpu?this.gpu*.88+Math.min(ms,this.gpu*1.6)*.12:ms}   // milliseconds on the graphics chip, one spike does not count much
   set(s){this.gpu*=(s/this.scale)**2;this.scale=s}
-  get target(){return 1000*this.div/(this.hz||60)}
+  get target(){return Math.max(1000/FLOOR,1000*this.div/(this.hz||60))}
   push(dt){
     const t=this.target,s=dt/1000;if(this.hold>0){this.hold-=s;return}
     this.win.push(dt);this.calm+=s;if(this.win.length<30)return;
-    const miss=this.win.filter(d=>d>t*1.2).length/this.win.length;this.win.length=0;this.lower=false;
+    const miss=Math.max(0,this.win.reduce((a,b)=>a+b,0)/this.win.length/t-.93);this.win.length=0;this.lower=false;
     const g=this.gpu,load=g?g/t:0;                                  // timer query known: load is exact; else 0
     const slow=miss>.12||load>1;
     if(slow){
@@ -118,7 +119,7 @@ void main(){ivec2 p=ivec2(gl_FragCoord.xy),hi=uUsed-1;vec2 uv=gl_FragCoord.xy/ve
   vec3 H=yc(max(h.rgb/h.a,vec3(0.)));
   // pull the history into the colours around this pixel (no ghosts); tighter while moving
   float gm=mix(1.6,1.05,sat(px*.5));vec3 dv=H-m,u=abs(dv)/(sg*gm+1e-4);float mu=max(u.x,max(u.y,u.z));vec3 Hc=mu>1.?m+dv/mu:H;
-  float al=mix(.06,.12,sat(px/6.));al=mix(al,.22,sat((mu-1.)*.25)*sat(px));
+  float al=mix(.06,.12,sat(px/6.));al=mix(al,.22,sat((mu-1.)*.25)*sat(px));al=max(al,.9*sat(1.-texelFetch(tCur,p,0).a)); // moving particles (life.js) are not averaged over time
   o=vec4(max(rgb(mix(Hc,cur,al)),vec3(0.)),1.);}`;
 
 // bloom: a quarter-size start (16 pixels per output pixel), then dual filter down and up. alpha carries log luminance for the eye
@@ -293,7 +294,7 @@ export function createPipeline(R,scene,camera,opts={}){
   function alloc(){
     drop();tier=TIERS[q];dpr=Math.min(opts.dpr??(globalThis.devicePixelRatio||1),tier.dpr);outW=Math.max(1,Math.round(cssW*dpr));outH=Math.max(1,Math.round(cssH*dpr));R.setPixelRatio(1);R.setSize(outW,outH,false);
     const mx=Math.min(1,Math.sqrt(tier.mp*1e6/(outW*outH)));aW=Math.ceil(outW*mx);aH=Math.ceil(outH*mx);gov.limits(Math.min(mx,Math.max(.4,tier.min*mx)),mx);if(gov.q!==q){gov.scale=mx;gov.q=q}gov.gpu=stats.gpu=0;gov.reset();
-    main=rt(aW,aH,{depthBuffer:true,samples:api.samples??tier.rs});main.depthTexture=new T.DepthTexture(aW,aH,T.UnsignedIntType);S.tDepth.value=main.depthTexture;hist=[rt(aW,aH),rt(aW,aH)];
+    main=rt(aW,aH,{depthBuffer:true,samples:api.samples??(aW*aH>4.2e6?2:tier.rs)});main.depthTexture=new T.DepthTexture(aW,aH,T.UnsignedIntType);S.tDepth.value=main.depthTexture;hist=[rt(aW,aH),rt(aW,aH)];
     const lo=tier.shafts||tier.ao;if(lo)low=[rt(aW/2+1,aH/2+1,{minFilter:T.NearestFilter,magFilter:T.NearestFilter}),rt(aW/2+1,aH/2+1,{minFilter:T.NearestFilter,magFilter:T.NearestFilter})];mTaa.defines.LOWRES=lo?1:0;mTaa.needsUpdate=true;mLow.defines.SHAFTS=tier.shafts;mLow.defines.AO=tier.ao;mLow.needsUpdate=true;
     ldr=rt(aW,aH,{type:T.UnsignedByteType});if(mx<.999||tier.min<1)up=rt(outW,outH,{type:T.UnsignedByteType});
     let w=Math.max(8,Math.min(480,aW/4)),h=w*outH/outW;for(let i=0;i<tier.bloom;i++){bl.push([rt(w,h),i<tier.bloom-1?rt(w,h):null]);w/=2;h/=2}
