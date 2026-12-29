@@ -104,15 +104,15 @@ export function createLife(scene,camera,level,U,{renderer:R,world:W,calm=false}=
     fragmentShader:`varying float vA;varying vec3 vC;varying vec2 vR;void main(){vec2 c=gl_PointCoord*2.-1.;c=vec2(dot(c,vR),dot(c,vec2(-vR.y,vR.x)));c.x*=1.22;float a=smoothstep(1.,.25,length(c)+.12*sin(atan(c.y,c.x)*5.));gl_FragColor=vec4(vC,a*vA);${GLSL_OUT}}`})),2);snow.onBeforeRender=px;
 
   // ================ dust: a box of motes that travels with the eye; only motes the sun reaches are drawn
-  const DN=[1500,4000,8000],dg=new T.BufferGeometry(),dp=new Float32Array(DN[2]*3),dq=new Float32Array(DN[2]*4);for(let i=0;i<DN[2];i++){dp.set([r(),r(),r()],i*3);dq.set([r()-.5,r()-.5,r()*r(),r()*6.28],i*4)}
+  const DN=[300,800,1600],dg=new T.BufferGeometry(),dp=new Float32Array(DN[2]*3),dq=new Float32Array(DN[2]*4);for(let i=0;i<DN[2];i++){dp.set([r(),r(),r()],i*3);dq.set([r()-.5,r()-.5,r()*r(),r()*6.28],i*4)}
   dg.setAttribute('position',new T.BufferAttribute(dp,3));dg.setAttribute('q',new T.BufferAttribute(dq,4));
   const dust=add(new T.Points(dg,new T.ShaderMaterial({uniforms:u,transparent:true,depthWrite:false,blending:T.AdditiveBlending,vertexShader:SUN+`attribute vec4 q;uniform float uT,uPx;uniform sampler2D uField;uniform vec4 uRect;uniform vec3 uSun;varying float vA;void main(){const vec3 B=vec3(5.6,3.9,5.6);
     vec3 dr=vec3(q.x,.35*q.y-.10,q.y)*.055*uT+vec3(sin(uT*.31+q.w),.6*sin(uT*.23+q.w*2.),cos(uT*.27+q.w*1.3))*.09;vec3 o=vec3(cameraPosition.x,1.95,cameraPosition.z);vec3 p=o+(fract(position+(dr-o)/B)-.5)*B;
     vec4 v=modelViewMatrix*vec4(p,1.);float d=-v.z;gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;vA=0.;
     if(d>.4&&texture2D(uField,(p.xz-uRect.xy)*uRect.zw).r>.12&&sunAt(p)>.5){vec3 e=normalize(p-cameraPosition);float c=dot(e,uSun),hg=.51/pow(1.49-1.4*c,1.5);
-      float s=(.00045+.00085*q.z)*2.*uPx/d,m=max(s,1.5);gl_Position=projectionMatrix*v;gl_PointSize=min(m*1.5,9.);
-      vA=min(1.6,s*s/(m*m)*(.7+5.2*hg))*(.55+.45*sin(uT*(1.+q.z*2.)+q.w*5.))*smoothstep(.4,1.1,d)*min(1.,3.5/s)*smoothstep(3.6,2.2,length(p.xz-o.xz)*1.25);}}`,
-    fragmentShader:`varying float vA;void main(){vec2 c=gl_PointCoord*2.-1.;float a=smoothstep(1.,.2,length(c));gl_FragColor=vec4(vec3(1.25,1.05,.80)*a*vA,min(1.,a*vA));${GLSL_OUT}}`})),7);dust.onBeforeRender=px;
+      float s=(.00045+.00085*q.z)*2.*uPx/d,m=max(s,.0016*uPx);gl_Position=projectionMatrix*v;gl_PointSize=min(m*2.,14.);
+      vA=min(.13,(.25+.75*s*s/(m*m))*.05*(.25+5.*hg)) /* faint, and only bright when looking towards the sun */*(.55+.45*sin(uT*(1.+q.z*2.)+q.w*5.))*smoothstep(.4,1.1,d)*min(1.,3.5/s)*smoothstep(3.6,2.2,length(p.xz-o.xz)*1.25);}}`,
+    fragmentShader:`varying float vA;void main(){vec2 c=gl_PointCoord*2.-1.;float a=smoothstep(1.,.0,length(c));gl_FragColor=vec4(vec3(1.25,1.05,.80)*a*vA,min(1.,a*vA));${GLSL_OUT}}`})),7);dust.onBeforeRender=px;
 
   // ================ steam: one upright card per source; rising, folding sheets of vapour from warped noise, lit by the sun map
   const rims=G.prop.filter(m=>m.userData.m==='mugrim'),mugs=[];for(const m of rims){const p=m.geometry.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i);if(y>1.25)continue;let c=mugs.find(c=>Math.hypot(c.x/c.n-x,c.z/c.n-z)<.06);if(!c)mugs.push(c={x:0,z:0,y:0,n:0});c.x+=x;c.z+=z;c.y=Math.max(c.y,y);c.n++}}
