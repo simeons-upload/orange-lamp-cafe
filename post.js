@@ -258,7 +258,7 @@ export function createPipeline(R,scene,camera,opts={}){
     R.setRenderTarget(target);if(target)gl.invalidateFramebuffer(gl.FRAMEBUFFER,[gl.COLOR_ATTACHMENT0]);R.render(qs,qc);if(prof)te()};
   // ---------------- cheap materials for the mirror and the sun map
   const cheap=new Map(),swap=[];
-  function cheapFor(mesh){const m=mesh.material,g=mesh.geometry;if(!m||Array.isArray(m)||m.transparent||mesh.isSkinnedMesh||mesh.isInstancedMesh||!(m.isMeshStandardMaterial||m.isMeshBasicMaterial))return null;
+  function cheapFor(mesh){const m=mesh.material?.userData.plain||mesh.material,g=mesh.geometry;if(!m||Array.isArray(m)||m.transparent||mesh.isSkinnedMesh||mesh.isInstancedMesh||!(m.isMeshStandardMaterial||m.isMeshBasicMaterial))return null;
     const vl=!!g.attributes.lit,k=m.uuid+vl;let c=cheap.get(k);if(c)return c;const d={};if(m.map){d.MAP=1;if(m.alphaTest>0)d.CUT=1}let lk=1;
     if(m.lightMap&&g.attributes.uv1){d.LMAP=1;lk=m.lightMapIntensity/Math.PI}else if(vl){d.VLIT=1;lk=opts.maxLit||6}else if(m.isMeshStandardMaterial){d.FLAT=1;lk=2.4/Math.PI}
     if(d.LMAP&&m.lightMap.channel===1)d.USE_UV1=1;

@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {load,build,U} from './world.js';
+import {load,build,probes,U} from './world.js';
 import {createPipeline} from './post.js';
 import {createLife} from './life.js';import {createAudio} from './audio.js';import {Player,HeldCup,push} from './player.js';
 const $=i=>document.getElementById(i),cv=$('c'),touch=matchMedia('(pointer:coarse)').matches;if(touch)document.body.classList.add('touch');
@@ -86,8 +86,7 @@ function loop(now){requestAnimationFrame(loop);if(document.hidden){pipe.pause();
   L=D.L;W=build(scene,D,R.capabilities.getMaxAnisotropy());W.groups.floor=W.groups.arch.filter(m=>m.userData.m==='floor');makeCup();
   P=Object.assign(new Player(L,{calm}),{zoom:1,zt:1});A=createAudio({level:L});A.preload();P.on={step:(f,v,s)=>A.step(f,v,s),sit:()=>A.sit(),stand:()=>A.stand()};
   // reflections for everything but the floor: one light probe per room
-  const pm=new T.PMREMGenerator(R);W.groups.glass.forEach(m=>m.visible=false);U.reflOn.value=0;const tm=R.toneMapping;R.toneMapping=T.NoToneMapping;const dummy=new T.DataTexture(new Uint8Array([90,80,70,255]),1,1);dummy.needsUpdate=true;U.reflMap.value=dummy;
-  const env=[[.6,3.4,1.5],[-13.2,-.2,1.9]].map(p=>pm.fromScene(scene,0,.05,300,{position:toW(...p)}).texture);R.toneMapping=tm;W.groups.glass.forEach(m=>m.visible=true);for(const m of W.mats)if(m.isMeshStandardMaterial){m.envMap=env[m.userData.zone];m.needsUpdate=true}scene.environment=env[0];
+  scene.environment=probes(R,scene,W,[cupG]);
   life=createLife(scene,cam,L,U,{renderer:R,world:W,calm});
   pipe=createPipeline(R,scene,cam,{world:W,U,sun:W.sun,maxLit:L.maxLit,touch,dust:false,onQuality:n=>life.setQuality(n)});life.setQuality(pipe.quality);addEventListener('resize',size);size();frame(.016);lab.textContent='Walk in';bar.style.width='0';$('go').disabled=false;$('go').focus();
   const CAMS={wide:[[2.6,.6,1.62],-28,-3,.62],counter:[[-.2,3.4,1.6],4,-4,.75],lounge:[[-2.6,2.0,1.6],-112,-5,.62],garden:[[-10.6,.4,1.6],-72,-4,.6],table:[[.05,-.18,1.12],-8,-42,1],entrance:[[.8,4.6,1.62],28,-2,.62],lamps:[[-.6,-.2,1.5],8,22,.62],kitchen:[[-3.9,4.4,1.6],12,-3,.62]};
