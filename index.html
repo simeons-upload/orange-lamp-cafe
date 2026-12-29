@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orange Lamp Café</title>
+<meta name="claude:search" content="A first-person walking game set in a sunny winter café. Walk through the dining hall, kitchen, lounge and garden room, order a coffee at the screens, carry it to any seat and drink it while snow glows outside. Realistic 3D with pink walls, green counter and big orange lamps. Also: walking simulator, virtual tour, cozy game.">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M15 2h2v8h-2z' fill='%23143b31'/%3E%3Crect x='3' y='10' width='26' height='15' rx='2' fill='%23e8641b'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shrikhand&family=Figtree:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light;--orange:#e8641b;--pink:#f3b8b0;--green:#143b31;--cream:#fff3e4}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--green);color:var(--cream);font:500 17px/1.5 Figtree,system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;outline:0}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+button:focus-visible{outline:3px solid var(--cream);outline-offset:3px}
+kbd{font:700 14px Figtree,sans-serif;background:var(--cream);color:var(--green);border-radius:6px;padding:3px 8px;margin-right:4px}
+#intro{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:clamp(20px,5vw,64px);background:linear-gradient(to top,rgb(10 30 25/.86),rgb(10 30 25/.35) 45%,transparent 75%);transition:opacity .7s;z-index:5}
+#intro.off{opacity:0;pointer-events:none}
+h1{font:400 clamp(44px,8.4vw,104px)/.95 Shrikhand,Georgia,serif;margin:0 0 14px;color:var(--cream);text-wrap:balance}
+#intro p{margin:0 0 22px;max-width:46ch;font-size:18px}
+.row{display:flex;flex-wrap:wrap;gap:14px 26px;align-items:center}
+#go{background:var(--orange);font-weight:700;font-size:19px;padding:15px 30px;border-radius:999px;min-height:54px;min-width:230px;position:relative;overflow:hidden}
+#go i{position:absolute;inset:0 auto 0 0;width:0;background:#ff8a3d;z-index:-0}
+#go span{position:relative}
+#go[disabled]{cursor:progress;background:#a3481a}
+.keys{font-size:15px;display:flex;flex-wrap:wrap;gap:8px 18px}
+#hud{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .6s;z-index:3}
+#hud.on{opacity:1}
+#dot{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fff;box-shadow:0 0 0 1.5px rgb(0 0 0/.35);transition:transform .15s}
+#dot.hit{transform:scale(2.1);background:var(--orange)}
+#act{position:absolute;left:50%;bottom:17%;transform:translateX(-50%);background:var(--green);padding:10px 18px;border-radius:999px;font-weight:700;opacity:0;transition:opacity .15s;white-space:nowrap;min-height:44px}
+#act.on{opacity:1;pointer-events:auto}
+#goal{position:absolute;left:max(18px,env(safe-area-inset-left));top:18px;max-width:min(330px,62vw);background:var(--pink);color:#3a1712;padding:12px 16px;border-radius:14px;font-weight:700;line-height:1.35}
+#tools{position:absolute;right:18px;top:18px;display:flex;gap:8px;pointer-events:auto}
+#tools button{background:var(--green);min-width:44px;min-height:44px;border-radius:999px;padding:0 16px;font-weight:700;font-size:15px}
+#menu{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgb(10 30 25/.55);z-index:6;padding:16px}
+#menu.on{display:flex}
+#card{background:var(--cream);color:#2b1a14;border-radius:22px;width:min(420px,100%);overflow:hidden}
+#card h2{font:400 34px/1 Shrikhand,Georgia,serif;margin:0;padding:22px 24px;background:var(--orange);color:var(--cream)}
+#card button{display:flex;align-items:center;gap:14px;width:100%;background:none;padding:14px 24px;font-weight:700;font-size:18px;text-align:start;min-height:60px}
+#card button:hover,#card button:focus-visible{background:#ffdcc4}
+#card button b{width:30px;height:30px;border-radius:50%;flex:none}#card button span{flex:1}
+#stick{position:absolute;left:26px;bottom:34px;width:124px;height:124px;border-radius:50%;background:rgb(20 59 49/.45);display:none}
+#stick i{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px;border-radius:50%;background:var(--cream)}
+.touch #stick{display:block}.touch .desk{display:none}.touch #act{bottom:27%}
+body:not(.touch) .mob{display:none}
+@media(max-width:600px){#goal{font-size:14px;padding:9px 12px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js"}}</script>
+</head>
+<body>
+<canvas id="c" tabindex="0" aria-label="3D view of the café"></canvas>
+<div id="hud">
+  <div id="goal" role="status"></div>
+  <div id="tools"><button id="snd">Sound on</button><button id="full" class="desk">Full screen</button></div>
+  <div id="dot"></div><button id="act"></button><div id="stick"><i></i></div>
+</div>
+<div id="menu"><div id="card" role="dialog" aria-label="Order a drink"><h2>Order here</h2></div></div>
+<div id="intro">
+  <h1>Orange Lamp Café</h1>
+  <p>A quiet winter morning. Walk in, order something warm and pick any seat you like.</p>
+  <div class="row"><button id="go" disabled><i></i><span>Loading</span></button>
+  <div class="keys desk"><span><kbd>W A S D</kbd>walk</span><span><kbd>Mouse</kbd>look</span><span><kbd>E</kbd>use, sit</span><span><kbd>Scroll</kbd>zoom</span><span><kbd>Shift</kbd>hurry</span></div>
+  <div class="keys mob">Left thumb walks, right thumb looks. Pinch to zoom.</div></div>
+</div>
+<script type="module" src="game.js"></script>
+</body>
+</html>
