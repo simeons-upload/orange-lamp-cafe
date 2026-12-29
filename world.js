@@ -4,6 +4,7 @@
 //   c colour  t colour texture  d packed surface data (<name>_d.webp from tools/scans.py: normal xy + roughness)  n,r separate normal/roughness (Poly Haven models)
 //   s metres per tile baked into the UVs  w metres per tile wanted on screen, number or [across,along] (no rebake needed)
 //   rough roughness, or a multiplier when d/r is there  m metal  k bump strength  e emission [r,g,b,strength]  glass opacity  alpha cut-out  two two-sided
+//   g grain picture for close looks (g_wood, g_leather, g_felt, g_cement, g_plaster; made by tools/scans.py): mt metres per tile, micro its bump (1 = as measured), gt its colour, gr its gloss
 //   micro fine grain bump 0..1  mt metres per grain tile  print finger prints  scuff scuffs, stains, dust  wear worn edges  (defaults below in DEF)
 //   sheen cloth rim light  coat lacquer layer 0..1  brush brushed metal 0..1  leaf light through leaves  shade light through lamp cloth (1) or on its lining (2)  liq coloured liquid in glass
 import * as T from 'three';
@@ -14,10 +15,11 @@ const PROBES=[[[.4,1.3,1.5],[-6.2,-2.4,0],[4.6,8.4,4],0],[[3.4,6.3,1.6],[-3.5,-.
 const NP=PROBES.length,MIPS=7,PSZ=512,V3=(n,f)=>Array.from({length:n},(_,i)=>f(i)),v3=a=>new T.Vector3(a[0],a[2],-a[1]);
 export const U={reflMap:{value:null},reflMat:{value:new T.Matrix4()},reflOn:{value:0},sunV:{value:new T.Vector3()},texel:{value:new T.Vector2()},polish:{value:.5},frame:{value:0},sunW:{value:sun},
   uPr:{value:null},uPp:{value:V3(NP,()=>new T.Vector3())},uPa:{value:V3(NP,()=>new T.Vector3())},uPb:{value:V3(NP,()=>new T.Vector3())},uPs:{value:V3(NP,()=>new T.Vector4(.6,0,0,0))},uOn:{value:0},dbg:{value:0}};
-const DEF={micro:.25,mt:.12,print:0,scuff:.12,wear:0,sheen:0,coat:0,brush:0,leaf:0,shade:0,liq:0,k:1};
+const LO=typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches,half=i=>{const c=document.createElement('canvas');c.width=i.width>>1;c.height=i.height>>1;c.getContext('2d').drawImage(i,0,0,c.width,c.height);return c}; // phones and tablets: 2048 pictures at half size
+const DEF={gt:1,gr:1,micro:.25,mt:.12,print:0,scuff:.12,wear:0,sheen:0,coat:0,brush:0,leaf:0,shade:0,liq:0,k:1};
 // ---------------------------------------------------------------- surface data -> texture with its own mip levels; bumps that shrink below a pixel become roughness
 function pack(jobs){ // runs in a worker. jobs: [{blob,ch}] ; 'stack' = grey squares on top of each other
-  const get=async b=>{const i=await createImageBitmap(b,{colorSpaceConversion:'none',premultiplyAlpha:'none'}),c=new OffscreenCanvas(i.width,i.height),g=c.getContext('2d',{willReadFrequently:true});g.drawImage(i,0,0);return g.getImageData(0,0,i.width,i.height)};
+  const get=async b=>{const i=await createImageBitmap(b,{colorSpaceConversion:'none',premultiplyAlpha:'none'}),k=jobs.lo&&i.width>1024?2:1,c=new OffscreenCanvas(i.width/k,i.height/k),g=c.getContext('2d',{willReadFrequently:true});g.drawImage(i,0,0,c.width,c.height);return g.getImageData(0,0,c.width,c.height)};
   return(async()=>{const im=await Promise.all(jobs.b.map(get)),st=jobs.stack,w=im[0].width,h=st?im[0].height/st:im[0].height,n=w*h,A=im[0].data,B=im[1]?.data,bw=im[1]?.width||0,bh=im[1]?.height||0;
     let x=new Float32Array(n),y=new Float32Array(n),z=new Float32Array(n),r=new Float32Array(n),a=new Float32Array(n);
     for(let j=0;j<h;j++)for(let i=0;i<w;i++){const o=(h-1-j)*w+i,s=(j*w+i)*4;let X,Y,Q,E=255; // rows are turned over: v points up
@@ -30,18 +32,18 @@ function pack(jobs){ // runs in a worker. jobs: [{blob,ch}] ; 'stack' = grey squ
 let pool=null;const packer=j=>{if(pool===null)try{const u=URL.createObjectURL(new Blob([`const pack=${pack};onmessage=async e=>{try{const o=await pack(e.data.j);postMessage({i:e.data.i,o},o.map(m=>m.data.buffer))}catch(x){postMessage({i:e.data.i,x:String(x)})}}`],{type:'text/javascript'}));
     pool={n:0,w:V3(Math.min(4,Math.max(1,(navigator.hardwareConcurrency||4)-2)),()=>{const w=new Worker(u);w.q={};w.onmessage=e=>{const{i,o,x}=e.data;x?w.q[i][1](x):w.q[i][0](o);delete w.q[i]};w.onerror=e=>{for(const i in w.q)w.q[i][1](e.message)};return w})}}catch{pool=0}
   if(!pool)return pack(j);const w=pool.w[pool.n++%pool.w.length],i=pool.n;return new Promise((a,b)=>{w.q[i]=[a,b];w.postMessage({i,j})}).catch(()=>pack(j))};
-const surf=async(names,stack)=>{const b=await Promise.all(names.map(async n=>(await fetch('tex/'+n+'.webp')).blob())),m=await packer({b,stack}),t=new T.DataTexture(m[0].data,m[0].width,m[0].height,T.RGBAFormat);t.mipmaps=m;t.generateMipmaps=false;t.minFilter=T.LinearMipmapLinearFilter;t.magFilter=T.LinearFilter;t.wrapS=t.wrapT=T.RepeatWrapping;t.needsUpdate=true;t.onUpdate=()=>{t.mipmaps=t.mipmaps.map(q=>({data:null,width:q.width,height:q.height}))};return t};
+const surf=async(names,stack)=>{const b=await Promise.all(names.map(async n=>(await fetch('tex/'+n+'.webp')).blob())),m=await packer({b,stack,lo:LO}),t=new T.DataTexture(m[0].data,m[0].width,m[0].height,T.RGBAFormat);t.mipmaps=m;t.generateMipmaps=false;t.minFilter=T.LinearMipmapLinearFilter;t.magFilter=T.LinearFilter;t.wrapS=t.wrapT=T.RepeatWrapping;t.needsUpdate=true;t.onUpdate=()=>{t.mipmaps=t.mipmaps.map(q=>({data:null,width:q.width,height:q.height}))};return t};
 const dkey=d=>d.d?d.d+'_d':d.n?d.n+'+'+(d.r||''):null;
 export async function load(progress){
   const L=await(await fetch('level.json')).json(),names=new Set(['sky']),data=new Map([['detail',()=>surf(['detail'],4)]]);
-  for(const c of L.chunks){const d=L.mats[c.m];if(d.t)names.add(d.t);const k=dkey(d);if(k&&!data.has(k))data.set(k,()=>d.d?surf([k],3):surf([d.n,d.r].filter(Boolean),0))}
+  for(const c of L.chunks){const d=L.mats[c.m];if(d.t)names.add(d.t);if(d.g&&!data.has(d.g))data.set(d.g,()=>surf([d.g],4));const k=dkey(d);if(k&&!data.has(k))data.set(k,()=>d.d?surf([k],3):surf([d.n,d.r].filter(Boolean),0))}
   for(const k in L.lm)names.add('lm_'+k);
   let done=0;const total=names.size+data.size+4,tick=n=>progress((done+=n)/total),tex={};
   const bin=(async()=>{const r=await fetch('cafe.bin'),rd=r.body.getReader(),parts=[];let n=0,p=0;for(;;){const{value,done:e}=await rd.read();if(e)break;parts.push(value);n+=value.length;const q=Math.min(4,n/1.2e6);tick(q-p);p=q}
     let blob=new Blob(parts);const h=new Uint8Array(await blob.slice(0,2).arrayBuffer());
     if(h[0]===0x1f&&h[1]===0x8b)return new Uint8Array(await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());return new Uint8Array(await blob.arrayBuffer())})();
   const tl=new T.TextureLoader();
-  await Promise.all([...[...names].map(async n=>{const t=await tl.loadAsync('tex/'+n+'.webp');t.flipY=true;t.wrapS=t.wrapT=T.RepeatWrapping;t.colorSpace=T.SRGBColorSpace;tex[n]=t;tick(1)}),...[...data].map(async([k,f])=>{tex[k]=await f();tick(1)})]);
+  await Promise.all([...[...names].map(async n=>{const t=await tl.loadAsync('tex/'+n+'.webp');t.flipY=true;t.wrapS=t.wrapT=T.RepeatWrapping;t.colorSpace=T.SRGBColorSpace;if(LO&&t.image.width>1024&&!/^(lm_|sky)/.test(n))t.image=half(t.image);tex[n]=t;tick(1)}),...[...data].map(async([k,f])=>{tex[k]=await f();tick(1)})]);
   if(pool)pool.w.forEach(w=>w.terminate());pool=null;
   const B=await bin;await D.ready;return{L,tex,B};
 }
@@ -75,7 +77,7 @@ const OCT=`vec2 oct(vec3 d){d/=abs(d.x)+abs(d.y)+abs(d.z);vec2 o=d.xz;if(d.y<0.)
 vec3 unoct(vec2 o){o=o*2.-1.;vec3 d=vec3(o.x,1.-abs(o.x)-abs(o.y),o.y);if(d.y<0.)d.xz=(1.-abs(d.zx))*vec2(d.x>=0.?1.:-1.,d.z>=0.?1.:-1.);return d;}
 `;
 const FS=OCT+`varying vec3 vP,vN;varying vec2 vU;
-uniform sampler2D tC,tD,tM;uniform vec3 uC,uE;uniform vec4 uP,uD,uF,uTr;uniform vec2 uU;uniform vec3 uK;uniform vec3 sunW;
+uniform sampler2D tC,tD,tM,tG;uniform vec2 uG;uniform vec3 uC,uE;uniform vec4 uP,uD,uF,uTr;uniform vec2 uU;uniform vec3 uK;uniform vec3 sunW;
 uniform highp sampler2DArray uPr;uniform vec3 uPp[${NP}],uPa[${NP}],uPb[${NP}];uniform vec4 uPs[${NP}];uniform ivec2 uZ;uniform float uOn;
 #ifdef LM
 uniform sampler2D tL;uniform float uL;varying vec2 vL;
@@ -98,10 +100,10 @@ void main(){
 #endif
   // tangent frame from the picture coordinates
   vec3 px=dFdx(vP),py=dFdy(vP),gx=dFdx(vN),gy=dFdy(vN);vec2 ux=dFdx(vU),uy=dFdy(vU);vec3 q1=cross(py,G),q0=cross(G,px),Tn=q1*ux.x+q0*uy.x,Bn=q1*ux.y+q0*uy.y;float dt=max(dot(Tn,Tn),dot(Bn,Bn)),iv=dt>0.?inversesqrt(dt):0.;Tn*=iv;Bn*=iv;
-  vec3 s=texture2D(tD,u).rgb;vec4 mi=texture2D(tM,um*uD.y),ma=texture2D(tM,um*uD.z+vec2(.37,.11)); // grain close by; finger prints and scuffs at a larger scale
+  vec3 s=texture2D(tD,u).rgb;vec4 mi=texture2D(tG,um*uD.y),ma=texture2D(tM,um*uD.z+vec2(.37,.11)); // grain close by; finger prints and scuffs at a larger scale
   vec2 b=(s.xy-.50196)*2.*uP.z+(mi.xy-.50196)*2.*uD.x;vec3 N=normalize(G+Tn*b.x+Bn*b.y);
   float nv=max(dot(N,V),.02),pr=ma.b*uD.w,sc=ma.a*uF.x*(.6+.8*max(G.y,0.));
-  vec3 al=c.rgb*uC;float ro=s.b*uP.x+(mi.b-.35)*uP.w,me=uP.y;
+  vec3 al=c.rgb*uC*mix(1.,mi.b*2.,uG.x);float ro=s.b*uP.x+(mi.b-.35)*uP.w+(mi.a-.5)*uG.y,me=uP.y;
   float cv=sqrt((dot(gx,gx)+dot(gy,gy))/max(dot(px,px)+dot(py,py),1e-9)); // curvature: bevelled edges are worn
   float we=uF.y*smoothstep(70.,190.,cv)*smoothstep(.0035,.0006,length(px)+length(py))*(.35+.9*ma.a+.3*mi.b);
   al=mix(al,min(vec3(.36,.325,.28),al*1.7+.02),min(sc*.75,1.)*(1.-me));al=mix(al,al*1.7+.035,clamp(we,0.,1.));
@@ -176,8 +178,8 @@ export function build(scene,{L,tex,B},maxAniso){
     
     const s=d.s||.45,w=Array.isArray(d.w)?d.w:[d.w||d.s||1,d.w||d.s||1],gl=!!d.glass,df={};if(gl)df.GLASS=1;else if(out)df.OUTSIDE=1;if(d.refl)df.FLOOR=1;if(d.alpha===2)df.CUT=1;if(c.lit==='lm')df.LM=1;if(c.lit==='v')df.VL=1;
     const e=d.e||[0,0,0,0],data=dkey(d),screen=c.m==='screen'||c.m==='exit';
-    const un={...U,tC:{value:d.t?tex[d.t]:white},tD:{value:data?tex[data]:plain},tM:{value:tex.detail},uC:{value:screen?new T.Color(e[3],e[3],e[3]):new T.Color(d.c)},uE:{value:screen?new T.Color(0,0,0):new T.Color(e[0],e[1],e[2]).multiplyScalar(e[3])},
-      uP:{value:new T.Vector4(d.rough??(data?1:.5),d.m||0,data?d.k:0,d.micro*.12)},uD:{value:new T.Vector4(d.micro,1/d.mt,1/(d.mm||(d.print>.3?.42:1.7)),d.print)},uF:{value:new T.Vector4(d.scuff,d.wear,d.sheen,d.coat)},uTr:{value:new T.Vector4(d.leaf,s,d.liq,d.brush)},
+    const un={...U,tC:{value:d.t?tex[d.t]:white},tD:{value:data?tex[data]:plain},tM:{value:tex.detail},tG:{value:d.g?tex[d.g]:tex.detail},uG:{value:new T.Vector2(d.g?d.gt:0,d.g?d.gr:0)},uC:{value:screen?new T.Color(e[3],e[3],e[3]):new T.Color(d.c)},uE:{value:screen?new T.Color(0,0,0):new T.Color(e[0],e[1],e[2]).multiplyScalar(e[3])},
+      uP:{value:new T.Vector4(d.rough??(data?1:.5),d.m||0,data?d.k:0,d.g?0:d.micro*.12)},uD:{value:new T.Vector4(d.micro,1/d.mt,1/(d.mm||(d.print>.3?.42:1.7)),d.print)},uF:{value:new T.Vector4(d.scuff,d.wear,d.sheen,d.coat)},uTr:{value:new T.Vector4(d.leaf,s,d.liq,d.brush)},
       uU:{value:d.s?new T.Vector2(d.s/w[0],d.s/w[1]):new T.Vector2(1,1)},uK:{value:new T.Vector3(s,d.glass||0,d.shade)},uZ:{value:zone(c.z)},uL:{value:c.lit==='lm'?L.lm[c.g]:L.maxLit},tL:{value:c.lit==='lm'?tex['lm_'+c.g]:null}};
     const m=new T.ShaderMaterial({name:c.m,vertexShader:VS,fragmentShader:FS,uniforms:un,defines:df,side:d.two||gl?T.DoubleSide:T.FrontSide,forceSinglePass:true});
     if(gl){m.transparent=true;m.depthWrite=false;m.blending=T.CustomBlending;m.blendSrc=T.OneFactor;m.blendDst=T.OneMinusSrcAlphaFactor;m.blendSrcAlpha=T.ZeroFactor;m.blendDstAlpha=T.OneFactor}
