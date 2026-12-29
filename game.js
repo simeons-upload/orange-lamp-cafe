@@ -29,7 +29,7 @@ function makeCup(){HD=createHands(R,U,Math.min(8,R.capabilities.getMaxAnisotropy
 const near=(x,y,r)=>{const dx=P.x-x,dy=P.y-y,l=Math.hypot(dx,dy)||1,t=push(L,x+dx/l*Math.min(l,r),y+dy/l*Math.min(l,r),.22);return{x:t[0],y:t[1],d:Math.hypot(t[0]-x,t[1]-y)}}; // half a step closer, so that an arm reaches
 const panel=()=>$('menu').classList.contains('on')||$('gfx').classList.contains('on');
 const goal=t=>{$('goal').textContent=t};
-function order(i){$('menu').classList.remove('on');drink={n:DR[i][0],s:'brew',t:5.5,left:4};HD.drink(i);HD.level(.078);leave=0;{const K=L.points.kiosk,g=near(K[0],K[1],.62);if(!P.seat&&HD.ok&&g.d<.95){const o=toW(P.x,P.y,P.view.z),d=toW(K[0],K[1],K[2]).sub(o).normalize(),h=new T.Raycaster(o,d,.05,2).intersectObjects(scene.children.filter(m=>m.isMesh&&m.userData.m==='screen'))[0];tap={t:0,g,at:h?h.point:null}}}goal(`Your ${drink.n.toLowerCase()} is on its way. Listen for the bell at the counter.`);A?.brew(5.5);life.brew(5.5);life.order(drink.n,false);cv.focus();lock()}
+function order(i){$('menu').classList.remove('on');drink={n:DR[i][0],s:'brew',t:5.5,left:4};HD.drink(i);HD.level(.078);leave=0;{const K=L.points.kiosk,g=near(K[0],K[1],.62);if(!P.seat&&HD.ok&&g.d<.95){const o=toW(P.x,P.y,P.view.z),d=toW(K[0],K[1],K[2]).sub(o).normalize(),h=new T.Raycaster(o,d,.05,2).intersectObjects(scene.children.filter(m=>m.isMesh&&m.userData.m==='screen'))[0];tap={t:0,g,at:h?h.point:null}}}goal(`Your ${drink.n.toLowerCase()} is on its way. Listen for the bell at the counter.`);A?.brew(5.5);life.brew(5.5);life.order(drink.n,false);people?.order?.();cv.focus();lock()}
 DR.forEach(([n,c],i)=>{const b=document.createElement('button');b.innerHTML='<b></b><span></span>';b.firstChild.style.background=c;b.lastChild.textContent=n;b.onclick=()=>order(i);$('card').append(b)});
 {const b=document.createElement('button');b.innerHTML='<b></b><span>Maybe later</span>';b.onclick=()=>{$('menu').classList.remove('on');lock()};$('card').append(b)}
 const sip=()=>{if(drink?.s!=='hold'||H.sipping||P.busy)return;H.sip({lips:()=>{A?.sip();drink.left--;HD.level(HD.liquid.position.y-.015)},done:()=>{if(drink&&!drink.left){drink=null;leave=.001;life.setCup(null);life.order(null);A?.down();goal('Lovely. Order another at the screens, or keep exploring.')}}})};
@@ -86,7 +86,7 @@ function hand(dt,mode,k,at,stand){HD.update(dt,{stand,cam,yaw:P.yaw,pitch:P.pitc
 function cup(dt){
   if(leave>0&&!drink){leave+=dt;if(leave>.8){leave=0;cupG.visible=false}else{held(dt);cupG.updateMatrixWorld();hand(dt,'hold');return}}
   if(tap&&(tap.t+=dt/.95)<1&&tap.at&&!P.seat){glide(tap.g,dt);hand(dt,'tap',tap.t,tap.at)}else{tap=null;if(drink?.s!=='hold')hand(dt,'none',0,null,drink?.s==='ready')}
-  if(!drink||drink.s==='brew'){cupG.visible=false;if(drink&&(drink.t-=dt)<=0){drink.s='ready';A?.bell();life.order(drink.n,true);goal(`${drink.n} ready. Pick it up at the counter, next to the glass fridge.`)}return}
+  if(!drink||drink.s==='brew'){cupG.visible=false;if(drink&&(drink.t-=dt)<=0){drink.s='ready';A?.bell();life.order(drink.n,true);people?.ready?.();goal(`${drink.n} ready. Pick it up at the counter, next to the glass fridge.`)}return}
   cp0.copy(cupG.position);const p=L.points.pickup,p0=toW(p[0],p[1],p[2]);if(take&&Math.hypot(P.x-p[0],P.y-p[1])>1.5){take=null;H.hide()}
   if(drink.s==='ready'){cupG.position.copy(p0);cupG.quaternion.setFromEuler(ce.set(0,-.55,0));HD.liquid.rotation.set(-Math.PI/2,0,0);cvel.set(0,0,0)}
   else{held(dt);if(!drink){cupG.updateMatrixWorld();hand(dt,'hold');return} // the last sip has just ended
