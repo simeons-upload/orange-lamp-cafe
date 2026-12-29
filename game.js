@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {load,build,probes,U} from './world.js';
-import {createPipeline} from './post.js';
+import {createPipeline,guessQuality} from './post.js';
 import {createLife} from './life.js';import {loadPeople} from './people.js';import {createAudio} from './audio.js';import {Player,HeldCup,push} from './player.js';
 const $=i=>document.getElementById(i),cv=$('c'),touch=matchMedia('(pointer:coarse)').matches;if(touch)document.body.classList.add('touch');
 const R=new T.WebGLRenderer({canvas:cv,antialias:false,powerPreference:'high-performance'});
@@ -30,6 +30,7 @@ function makeCup(){const lt=(p,s=36)=>new T.LatheGeometry(p.map(a=>new T.Vector2
   const c=new T.CatmullRomCurve3(Array.from({length:9},(_,i)=>new T.Vector3(.041+.040*Math.sin(Math.PI*i/8)**.75,.046+.029*Math.cos(Math.PI*i/8),0)));cupG.add(new T.Mesh(new T.TubeGeometry(c,24,.0062,10),body));
   cupLiquid=new T.Mesh(new T.CircleGeometry(.0405,36),m('#c98a55',.35));cupLiquid.rotation.x=-Math.PI/2;cupLiquid.position.y=.078;cupG.add(cupLiquid);
   cupG.visible=false;scene.add(cupG)}
+const panel=()=>$('menu').classList.contains('on')||$('gfx').classList.contains('on');
 const goal=t=>{$('goal').textContent=t};
 function order(i){$('menu').classList.remove('on');drink={n:DR[i][0],s:'brew',t:5.5,left:4};cupLiquid.material.map=surface(i);cupLiquid.material.color.set('#fff');cupLiquid.material.needsUpdate=true;cupLiquid.position.y=.078;goal(`Your ${drink.n.toLowerCase()} is on its way. Listen for the bell at the counter.`);A?.brew(5.5);life.brew(5.5);life.order(drink.n,false);cv.focus();lock()}
 DR.forEach(([n,c],i)=>{const b=document.createElement('button');b.innerHTML='<b></b><span></span>';b.firstChild.style.background=c;b.lastChild.textContent=n;b.onclick=()=>order(i);$('card').append(b)});
@@ -44,15 +45,15 @@ function find(){ // what the player could use now
   return b?{t:'Sit down',f:()=>sit(b)}:null}
 function sit(s){P.sit(s);if(drink?.s==='hold')goal('Take your time. Press E to sip, walk to stand up.')}
 const stand=()=>P.rise();
-const use=()=>{if(run&&inter&&!$('menu').classList.contains('on'))inter.f()};
+const use=()=>{if(run&&inter&&!panel())inter.f()};
 // ------------------------------------------------ input
 let locked=false,drag=null;const lock=()=>{if(touch)return;try{const p=cv.requestPointerLock?.({unadjustedMovement:true});p?.catch?.(e=>{if(e.name==='NotSupportedError')cv.requestPointerLock()})}catch{}};
 document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===cv});
 const turn=(dx,dy,k=.0021)=>P.look?.(dx,dy,k);
-addEventListener('mousemove',e=>{if(!run||$('menu').classList.contains('on'))return;if(locked)turn(e.movementX,e.movementY);else if(drag){turn(e.clientX-drag[0],e.clientY-drag[1],.004);drag=[e.clientX,e.clientY]}});
+addEventListener('mousemove',e=>{if(!run||panel())return;if(locked)turn(e.movementX,e.movementY);else if(drag){turn(e.clientX-drag[0],e.clientY-drag[1],.004);drag=[e.clientX,e.clientY]}});
 cv.addEventListener('mousedown',e=>{if(!run||touch)return;if(e.button===2){P.zt=.42;return}if(!locked){drag=[e.clientX,e.clientY];lock()}});addEventListener('mouseup',e=>{drag=null;if(e.button===2)P.zt=1});cv.addEventListener('contextmenu',e=>e.preventDefault());
 addEventListener('wheel',e=>{if(run)P.zt=Math.max(.2,Math.min(1,P.zt*Math.exp(e.deltaY*.0012)))},{passive:true});
-addEventListener('keydown',e=>{if(!run)return;if($('menu').classList.contains('on')){if(e.code==='Escape'){$('menu').classList.remove('on')}return}keys[e.code]=1;if(/Arrow|Space/.test(e.code))e.preventDefault();if(e.repeat)return;if(e.code==='KeyE')use();if(e.code==='KeyF')sip();if(e.code==='KeyM')$('snd').click()});
+addEventListener('keydown',e=>{if(!run)return;if(panel()){if(e.code==='Escape'||(e.code==='KeyG'&&$('gfx').classList.contains('on'))){$('menu').classList.remove('on');gfxShow(false)}return}if(e.code==='KeyG'){gfxShow(true);return}keys[e.code]=1;if(/Arrow|Space/.test(e.code))e.preventDefault();if(e.repeat)return;if(e.code==='KeyE')use();if(e.code==='KeyF')sip();if(e.code==='KeyM')$('snd').click()});
 addEventListener('keyup',e=>{keys[e.code]=0});addEventListener('blur',()=>{for(const k in keys)keys[k]=0});
 const tc={};let sx=0,sy=0,pinch=0;
 cv.addEventListener('touchstart',e=>{for(const t of e.changedTouches)tc[t.identifier]={x:t.clientX,y:t.clientY,x0:t.clientX,y0:t.clientY,mv:t.clientX<innerWidth*.42&&t.clientY>innerHeight*.35&&!Object.values(tc).some(o=>o.mv)};pinch=0},{passive:true});
@@ -60,6 +61,17 @@ cv.addEventListener('touchmove',e=>{const looks=[];for(const t of e.changedTouch
   const all=Object.values(tc).filter(o=>!o.mv);if(all.length===2){for(const[t,o]of looks){o.x=t.clientX;o.y=t.clientY}const d=Math.hypot(all[0].x-all[1].x,all[0].y-all[1].y);if(pinch)P.zt=Math.max(.2,Math.min(1,P.zt*pinch/d));pinch=d}else for(const[t,o]of looks){turn(t.clientX-o.x,t.clientY-o.y,.0048);o.x=t.clientX;o.y=t.clientY}},{passive:true});
 const te=e=>{for(const t of e.changedTouches){if(tc[t.identifier]?.mv){sx=sy=0;$('stick').firstElementChild.style.transform=''}delete tc[t.identifier]}pinch=0};cv.addEventListener('touchend',te);cv.addEventListener('touchcancel',te);
 $('act').onclick=use;$('snd').onclick=()=>{mute=!mute;$('snd').textContent=mute?'Sound off':'Sound on';A?.setMute(mute);cv.focus()};$('full').onclick=()=>{(document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen())?.catch?.(()=>{});cv.focus()};
+// graphics settings: Auto follows the graphics chip and may step down by itself; a chosen level stays
+const GFX=[['Auto','Picks the best level your computer can hold'],['Low','For weak laptops and older phones'],['Medium','For a MacBook Air and most laptops'],['High','For a gaming computer'],['Ultra','Everything on. Needs a strong graphics card']];
+let gfx=0,gfxAuto=1;try{gfx=Math.max(0,GFX.findIndex(g=>g[0]===localStorage.getItem('cafe-graphics')))}catch{}
+function gfxApply(i){gfx=i;try{localStorage.setItem('cafe-graphics',GFX[i][0])}catch{}if(pipe){pipe.fixed=i>0;pipe.setQuality(i?i-1:gfxAuto);life.setQuality(pipe.quality)}gfxMark()}
+function gfxMark(){[...$('gfxl').children].forEach((b,i)=>b.setAttribute('aria-checked',i===gfx))}
+let gfxT=0;function gfxShow(on){const back=$('gfx').classList.contains('on')&&!on;$('gfx').classList.toggle('on',on);clearInterval(gfxT);if(on){for(const k in keys)keys[k]=0;document.exitPointerLock?.();gfxMark();$('gfxl').children[gfx].focus();
+  let n=pipe?.stats.frames||0,t=performance.now();const say=()=>{const m=performance.now(),f=pipe?.stats.frames||0;$('gfxs').textContent=pipe?.stats.internal?`${Math.round((f-n)*1000/(m-t))} frames per second at ${pipe.stats.internal.join(' x ')}${gfx?'':', '+GFX[pipe.quality+1][0]+' level'}`:'';n=f;t=m};$('gfxs').textContent='Measuring speed';gfxT=setInterval(say,1000)}
+  else if(back&&run){cv.focus();lock()}}
+GFX.forEach(([n,d],i)=>{const b=document.createElement('button');b.setAttribute('role','radio');b.innerHTML='<b></b><span><strong></strong><small></small></span>';b.querySelector('strong').textContent=n;b.querySelector('small').textContent=d;b.onclick=()=>gfxApply(i);$('gfxl').append(b)});
+$('gfxl').onkeydown=e=>{const k={ArrowDown:1,ArrowUp:-1}[e.key];if(!k)return;e.preventDefault();e.stopPropagation();const a=[...$('gfxl').children];a[(a.indexOf(document.activeElement)+k+a.length)%a.length].focus()};
+$('gfxb').onclick=$('gfxi').onclick=()=>gfxShow(true);$('gfxd').onclick=()=>gfxShow(false);$('gfx').onclick=e=>{if(e.target===$('gfx'))gfxShow(false)};
 $('go').onclick=()=>{A.start();run=true;$('intro').classList.add('off');$('hud').classList.add('on');goal('Order a warm drink at the screens near the entrance.');P.place(L.spawn[0],L.spawn[1],L.spawn[2]);cv.focus();lock()};
 // ------------------------------------------------ frame
 function move(dt){const I=P.input;I.f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)-sy;I.r=(keys.KeyD?1:0)-(keys.KeyA?1:0)+sx;I.run=!!(keys.ShiftLeft||keys.ShiftRight);I.turn=(keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0)}
@@ -75,7 +87,7 @@ function cup(dt){
   else{H.update(dt,P);cupG.position.set(...H.pos).applyQuaternion(cam.quaternion).add(cam.position);cq.setFromEuler(ce.set(0,P.yaw-Math.PI/2,0));cupG.quaternion.copy(cq);cq.setFromEuler(ce.set(...H.rot));cupG.quaternion.multiply(cq);cupLiquid.rotation.set(-Math.PI/2+H.liquid[0]-H.rot[0]*.55*(H.sipping?1:0),H.liquid[1],0);if(cupG.visible&&dt>0)cvel.copy(cupG.position).sub(cp0).divideScalar(dt).clampLength(0,3)}
   if(!drink){cupG.visible=false;return}
   cupG.visible=true;cupG.updateMatrixWorld();life.setCup(v1.set(0,.09,0).applyMatrix4(cupG.matrixWorld),drink.left/4*(H.sipping?.5:1),cvel)}
-export function frame(dt){time+=dt;if(run){if($('menu').classList.contains('on'))Object.assign(P.input,{f:0,r:0,turn:0});else move(dt);P.update(dt);A.update(dt,P.view)}P.zoom+=(P.zt-P.zoom)*Math.min(1,dt*9);const f=2*Math.atan(Math.tan((cam.aspect<1?78:62)*Math.PI/360)*P.zoom)*180/Math.PI;if(Math.abs(f-cam.fov)>.001){cam.fov=f;cam.updateProjectionMatrix()}
+export function frame(dt){time+=dt;if(run){if(panel())Object.assign(P.input,{f:0,r:0,turn:0});else move(dt);P.update(dt);A.update(dt,P.view)}P.zoom+=(P.zt-P.zoom)*Math.min(1,dt*9);const f=2*Math.atan(Math.tan((cam.aspect<1?78:62)*Math.PI/360)*P.zoom)*180/Math.PI;if(Math.abs(f-cam.fov)>.001){cam.fov=f;cam.updateProjectionMatrix()}
   place();cam.updateMatrixWorld();cup(dt);U.sunV.value.copy(W.sun).transformDirection(cam.matrixWorldInverse);people?.update(dt,run?{x:P.view.x,y:P.view.y,eye:P.view.z}:{x:99,y:99,eye:1.6},cam);life.update(dt,run?{x:P.view.x,y:P.view.y,eye:P.view.z,yaw:P.yaw}:null);
   P.sk=(P.sk||0)+((P.seat?1:0)-(P.sk||0))*Math.min(1,dt*4);
   if(run){inter=find();$('act').classList.toggle('on',!!inter);$('dot').classList.toggle('hit',!!inter);if(inter){const t=(touch?'':'E  ')+inter.t;if($('act').textContent!==t)$('act').textContent=t}}
@@ -83,14 +95,16 @@ export function frame(dt){time+=dt;if(run){if($('menu').classList.contains('on')
 function loop(now){requestAnimationFrame(loop);if(document.hidden){pipe.pause();return}const dt=pipe.tick(now);if(dt)frame(dt)}
 (async()=>{try{
   const bar=$('go').querySelector('i'),lab=$('go').querySelector('span'),D=await load(p=>{bar.style.width=Math.min(100,p*100)+'%';lab.textContent='Loading '+Math.min(99,Math.round(p*100))+'%'});
-  L=D.L;W=build(scene,D,R.capabilities.getMaxAnisotropy());W.groups.floor=W.groups.arch.filter(m=>m.userData.m==='floor');makeCup();
+  L=D.L;W=build(scene,D,R.capabilities.getMaxAnisotropy(),guessQuality(R.getContext(),touch));W.groups.floor=W.groups.arch.filter(m=>m.userData.m==='floor');makeCup();
   P=Object.assign(new Player(L,{calm}),{zoom:1,zt:1});A=createAudio({level:L});A.preload();P.on={step:(f,v,s)=>A.step(f,v,s),sit:()=>A.sit(),stand:()=>A.stand()};
   // reflections for everything but the floor: one light probe per room
+  { // all shaders at once, on every core, before the first picture needs them (same kind of target as the probes and the main pass, so nothing is compiled twice)
+    const t=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType}),tm=R.toneMapping;R.toneMapping=T.NoToneMapping;R.setRenderTarget(t);await R.compileAsync(scene,cam);R.setRenderTarget(null);R.toneMapping=tm;t.dispose()}
   scene.environment=probes(R,scene,W,[cupG]);
   // the people: their seats are taken, and nobody walks through them
   people=await loadPeople({renderer:R,level:L,quality:touch?0:2});scene.add(people.group);L.circles.push(...people.colliders);{const t=new Set(people.seats);L.seats=L.seats.filter((_,i)=>!t.has(i))}
   life=createLife(scene,cam,L,U,{renderer:R,world:W,calm});
-  pipe=createPipeline(R,scene,cam,{world:W,U,sun:W.sun,maxLit:L.maxLit,touch,dust:false,onQuality:n=>life.setQuality(n)});life.setQuality(pipe.quality);addEventListener('resize',size);size();frame(.016);lab.textContent='Walk in';bar.style.width='0';$('go').disabled=false;$('go').focus();
+  pipe=createPipeline(R,scene,cam,{world:W,U,sun:W.sun,maxLit:L.maxLit,touch,dust:false,quality:gfx?gfx-1:undefined,onQuality:n=>{gfxAuto=n;life.setQuality(n)}});gfxAuto=gfx?guessQuality(R.getContext(),touch):pipe.quality;pipe.fixed=gfx>0;life.setQuality(pipe.quality);addEventListener('resize',size);size();frame(.016);lab.textContent='Walk in';bar.style.width='0';$('go').disabled=false;$('go').focus();
   const CAMS={wide:[[2.6,.6,1.62],-28,-3,.62],counter:[[-.2,3.4,1.6],4,-4,.75],lounge:[[-2.6,2.0,1.6],-112,-5,.62],garden:[[-10.6,.4,1.6],-72,-4,.6],table:[[.05,-.18,1.12],-8,-42,1],entrance:[[.8,4.6,1.62],28,-2,.62],lamps:[[-.6,-.2,1.5],8,22,.62],kitchen:[[-3.9,4.4,1.6],12,-3,.62]};
   const shoot=async(names=Object.keys(CAMS),w=1280,h=720,n=24)=>{pipe.setSize(w,h,1);for(const c of names){P.dbg=CAMS[c]||P.dbg;frame(0);for(let i=1;i<n;i++)frame(.016);const b=await new Promise(r=>cv.toBlob(r));await fetch('/save/'+c+'.png',{method:'POST',body:b})}P.dbg=null;size();return names.length};
   if(location.hostname==='localhost')Object.assign(window,{__g:{shoot,CAMS,U,P,L,W,R,pipe,scene,cam,frame,keys,life,people,A,H,setQ:n=>{pipe.setQuality(n);life.setQuality(n)},find,push:(x,y,r)=>push(L,x,y,r),get drink(){return drink},get inter(){return inter},order,use}});requestAnimationFrame(loop)

@@ -9,12 +9,13 @@
 //   sheen cloth rim light  coat lacquer layer 0..1  brush brushed metal 0..1  leaf light through leaves  shade light through lamp cloth (1) or on its lining (2)  liq coloured liquid in glass
 import * as T from 'three';
 import {MeshoptDecoder as D} from './lib/meshopt_decoder.module.js';
+import {SR,SSR_GLSL,detail} from './reflect.js';
 const PI=Math.PI,sun=new T.Vector3(.599,.342,.724).normalize(); // direction to the sun: same as in the bake
 // Reflection probes in plan metres: position, box min, box max, zone. Level.json may bring its own list as L.probes.
 const PROBES=[[[.4,1.3,1.5],[-6.2,-2.4,0],[4.6,8.4,4],0],[[3.4,6.3,1.6],[-3.5,-.5,0],[5.8,12.4,4],0],[[-6,-.4,1.4],[-9.95,-2.85,0],[1.6,4.2,4],0],[[-3.6,5.2,1.5],[-6.3,-2.6,0],[4.6,10.2,4],0],[[.1,8,1.6],[-5.4,-1,0],[5.8,10.4,4],0],[[-13.2,.4,1.5],[-16.6,-2.3,0],[-10,4.4,4],1]];
 const NP=PROBES.length,MIPS=7,PSZ=512,V3=(n,f)=>Array.from({length:n},(_,i)=>f(i)),v3=a=>new T.Vector3(a[0],a[2],-a[1]);
-export const U={reflMap:{value:null},reflMat:{value:new T.Matrix4()},reflOn:{value:0},sunV:{value:new T.Vector3()},texel:{value:new T.Vector2()},polish:{value:.5},frame:{value:0},sunW:{value:sun},
-  uPr:{value:null},uPp:{value:V3(NP,()=>new T.Vector3())},uPa:{value:V3(NP,()=>new T.Vector3())},uPb:{value:V3(NP,()=>new T.Vector3())},uPs:{value:V3(NP,()=>new T.Vector4(.6,0,0,0))},uOn:{value:0},dbg:{value:0}};
+export const U={reflMap:{value:null},reflMat:{value:new T.Matrix4()},reflOn:{value:0},sunV:{value:new T.Vector3()},texel:{value:new T.Vector2()},polish:{value:.32},floorF:{value:.14},frame:{value:0},uGl:{value:new T.Vector4(1.1,.62,1.7,.13)},sunW:{value:sun},
+  uPr:{value:null},uPp:{value:V3(NP,()=>new T.Vector3())},uPa:{value:V3(NP,()=>new T.Vector3())},uPb:{value:V3(NP,()=>new T.Vector3())},uPs:{value:V3(NP,()=>new T.Vector4(.6,0,0,0))},uOn:{value:0},dbg:{value:0},...SR};
 const LO=typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches,half=i=>{const c=document.createElement('canvas');c.width=i.width>>1;c.height=i.height>>1;c.getContext('2d').drawImage(i,0,0,c.width,c.height);return c}; // phones and tablets: 2048 pictures at half size
 const DEF={gt:1,gr:1,micro:.25,mt:.12,print:0,scuff:.12,wear:0,sheen:0,coat:0,brush:0,leaf:0,shade:0,liq:0,k:1};
 // ---------------------------------------------------------------- surface data -> texture with its own mip levels; bumps that shrink below a pixel become roughness
@@ -77,7 +78,7 @@ const OCT=`vec2 oct(vec3 d){d/=abs(d.x)+abs(d.y)+abs(d.z);vec2 o=d.xz;if(d.y<0.)
 vec3 unoct(vec2 o){o=o*2.-1.;vec3 d=vec3(o.x,1.-abs(o.x)-abs(o.y),o.y);if(d.y<0.)d.xz=(1.-abs(d.zx))*vec2(d.x>=0.?1.:-1.,d.z>=0.?1.:-1.);return d;}
 `;
 const FS=OCT+`varying vec3 vP,vN;varying vec2 vU;
-uniform sampler2D tC,tD,tM,tG;uniform vec2 uG;uniform vec3 uC,uE;uniform vec4 uP,uD,uF,uTr;uniform vec2 uU;uniform vec3 uK;uniform vec3 sunW;
+uniform sampler2D tC,tD,tM,tG;uniform vec2 uG;uniform vec3 uC,uE;uniform vec4 uP,uD,uF,uTr;uniform vec2 uU;uniform vec3 uK;uniform vec3 sunW;uniform vec4 uGl;
 uniform highp sampler2DArray uPr;uniform vec3 uPp[${NP}],uPa[${NP}],uPb[${NP}];uniform vec4 uPs[${NP}];uniform ivec2 uZ;uniform float uOn;
 #ifdef LM
 uniform sampler2D tL;uniform float uL;varying vec2 vL;
@@ -85,11 +86,14 @@ uniform sampler2D tL;uniform float uL;varying vec2 vL;
 uniform float uL;varying vec3 vL;
 #endif
 #ifdef FLOOR
-uniform sampler2D reflMap;uniform float reflOn,polish,frame;varying vec4 vR;
+uniform sampler2D reflMap;uniform float reflOn,polish,frame,floorF;varying vec4 vR;
 #endif
+#ifdef SSR
+`+SSR_GLSL+`#endif
 // box-projected reflection: the ray is followed to the wall of the probe's room, so reflections sit where they belong
 vec3 probe(int i,vec3 R,float r){vec3 p=clamp(vP,uPa[i]+.01,uPb[i]-.01),q=1./(R+vec3(equal(R,vec3(0.)))*1e-5),m=max((uPb[i]-p)*q,(uPa[i]-p)*q);float t=min(m.x,min(m.y,m.z));vec3 d=p+R*t-uPp[i];
   r*=mix(1.,clamp(t/length(d),.4,1.),1.-r);float l=min(r*(1.2-.2*r)*6.,6.),s=exp2(9.-l);return textureLod(uPr,vec3((oct(d)*(s-1.)+.5)/s,float(i)),l).rgb;}
+vec3 probe2(ivec2 id,float w1,vec3 R,float r){vec3 c=probe(id.x,R,r);return w1>.02?mix(c,probe(id.y,R,r),w1):c;}
 float ggx(vec3 N,vec3 V,vec3 L,float a){vec3 H=normalize(V+L);float nh=max(dot(N,H),0.),nl=max(dot(N,L),0.),nv=max(dot(N,V),.01),a2=a*a,d=nh*nh*(a2-1.)+1.;return a2/(PI_*d*d)*.25/(mix(nl*nv*2.,nl+nv,a)*.5+1e-4)*nl;}
 void main(){
   vec3 E=cameraPosition-vP,V=normalize(E),G=normalize(vN);bool bk=!gl_FrontFacing;if(bk)G=-G;
@@ -109,7 +113,9 @@ void main(){
   al=mix(al,min(vec3(.36,.325,.28),al*1.7+.02),min(sc*.75,1.)*(1.-me));al=mix(al,al*1.7+.035,clamp(we,0.,1.));
   ro=clamp(ro+pr*.30+sc*.35+we*.15,.045,1.);
 #ifdef FLOOR
-  ro=max(ro*polish,.045);
+  // satin sealed concrete: trowel clouds of 1-2 m decide how glossy it is and shade the colour a little
+  float cl=smoothstep(.12,.62,texture2D(tM,vP.xz*.21).a*.6+texture2D(tM,vP.zx*.083+.31).a*.55);
+  ro=clamp(mix(.24,.46,cl)*(polish/.32)+(s.b*uP.x-.5)*.16+sc*.09,.12,1.);al*=mix(.93,.76,cl);
 #endif
   // bumps and curves smaller than a pixel become roughness, so highlights never sparkle
   float va=min(.35*(dot(gx,gx)+dot(gy,gy)),.2),a=sqrt(min(ro*ro*ro*ro+va,1.));ro=sqrt(a);
@@ -132,6 +138,9 @@ void main(){
     float ra=clamp((sh.x+dot(sh.yzw,N))/am,.4,1.8),rs=clamp((max(dot(N,sunW),0.)+.12)/(max(dot(G,sunW),0.)+.12),.2,2.2);B*=mix(ra,rs,sm);}
 #endif
   vec3 F0=mix(vec3(.04),al,me),df=al*(1.-me);
+#ifdef FLOOR
+  F0=vec3(floorF); // sealed concrete: a coat of resin on top
+#endif
   vec3 col=vec3(0.);
 #ifndef GLASS
   // leaves: light that falls on one side shows, yellower, on the other
@@ -144,21 +153,71 @@ void main(){
   vec3 N2=N,R;if(uTr.w>0.){vec3 t=normalize(cross(Bn,V)),an=normalize(cross(t,Bn));N2=normalize(mix(N,an,uTr.w*.55));} // brushed metal stretches reflections across the grain
   R=reflect(-V,N2);R=normalize(mix(R,N2,a*a*.6));float hz=clamp(1.+1.3*dot(R,G),0.,1.);hz*=hz;
   vec4 e4=ro*vec4(-1.,-.0275,-.572,.022)+vec4(1.,.0425,1.04,-.04);vec2 ab=vec2(-1.04,1.04)*(min(e4.x*e4.x,exp2(-9.28*nv))*e4.x+e4.y)+e4.zw;vec3 Fr=F0*ab.x+ab.y;
-  vec3 en=vec3(sh.x);if(uOn>0.){en=probe(id.x,R,ro);if(w1>.02)en=mix(en,probe(id.y,R,ro),w1);}
+  vec3 en=vec3(sh.x);if(uOn>0.){en=probe2(id,w1,R,ro);
+#ifdef HQ
+    if(uTr.w>0.){vec3 q=Tn*.16*uTr.w,r1=reflect(-V,normalize(N2+q)),r2=reflect(-V,normalize(N2-q));en=en*.4+.3*(probe2(id,w1,r1,ro)+probe2(id,w1,r2,ro));} // brushed metal: light is drawn out into streaks across the grain
+#endif
+   }
+#ifdef SSR
+  // what stands on or next to this surface, from last frame's picture (reflect.js); the probes fill the rest
+  vec4 ss=vec4(0.);bool lac=uF.w>0.;vec3 Nc=lac?normalize(G+(N-G)*.35):N2;float rc=.16+pr*.35+sc*.4,kb=1.-smoothstep(.42,.62,ro);
+  // only where it can be seen: metal, lacquer, tops that things stand on, and anything at a flat angle; never far away
+  float vis=max(max(Fr.r,Fr.g),lac?(.04+.96*pow(1.-max(dot(Nc,V),0.),5.))*uF.w:0.)*(G.y>.7?2.2:1.)*smoothstep(11.,8.,length(E));
+  if((lac||kb>0.)&&vis>uSrT){ss=srGather(vP,Nc,V,G,lac?rc:ro)*smoothstep(uSrT,uSrT*1.5,vis);en=en*(1.-ss.a*kb)+ss.rgb*kb;so=mix(so,1.,ss.a*kb);hz=mix(hz,1.,ss.a*kb);}
+#endif
 #ifdef FLOOR
   { // mirror picture of the room (post.js): sharp where things touch the floor, softer with their height (alpha of reflMap)
-    float rr=ro,vd=length(E),sn=max(dot(V,G),.06);vec2 ru=vR.xy/vR.w+N.xz*.02,rs=vec2(textureSize(reflMap,0));float tr=min(textureLod(reflMap,ru,2.5).a,4.)/sn,cone=rr*rr*.62*tr/(vd+tr)+.0015,ld=clamp(log2(cone*rs.y*.55),0.,5.),an=6.2832*fract(52.9829189*fract(dot(gl_FragCoord.xy+5.588238*frame,vec2(.06711056,.00583715))));vec3 rc=vec3(0.);
-    for(int i=0;i<4;i++){float f=float(i),q=an+f*2.39996;rc+=min(textureLod(reflMap,ru+vec2(cos(q)*rs.y/rs.x,sin(q)*1.8)*sqrt((f+.5)*.25)*cone,ld).rgb,vec3(6.));}
-    en=mix(en,rc*.25,reflOn);so=mix(so,max(so,.75),reflOn);}
+    // two groups of samples: a narrow one that keeps legs and feet crisp where they touch, a wide one for everything high up. Each sample knows its height, so a thin leg is not lost in the wall behind it
+    float vd=length(E),sn=max(dot(V,G),.06),an=6.2832*fract(52.9829189*fract(dot(gl_FragCoord.xy+5.588238*frame,vec2(.06711056,.00583715))));vec2 ru=vR.xy/vR.w+N.xz*.012,rs=vec2(textureSize(reflMap,0)),sq=vec2(rs.y/rs.x,1.8);
+    float c0=ro*ro*.62*(.16/sn)/(vd+.16/sn)+.0009,h1=clamp(textureLod(reflMap,ru,3.).a,.5,3.2)/sn,c1=ro*ro*.62*h1/(vd+h1)+.0015,ld=clamp(log2(c1*rs.y*.5),0.,5.);vec3 a0=vec3(0.),a1=vec3(0.);float k0=0.,k1=1e-4;
+#ifdef HQ
+    const int NA=5,NB=6;
+#else
+    const int NA=3,NB=4;
+#endif
+    for(int i=0;i<NA;i++){float q=an+float(i)*2.39996;vec4 t=textureLod(reflMap,ru+vec2(cos(q),sin(q))*sq*sqrt((float(i)+.3)/float(NA))*c0,0.);float n=1.-smoothstep(.12,.75,t.a);a0+=min(t.rgb,vec3(6.))*n;k0+=n;}
+    for(int i=0;i<NB;i++){float q=an*1.7+float(i)*2.39996;vec4 t=textureLod(reflMap,ru+vec2(cos(q),sin(q))*sq*sqrt((float(i)+.5)/float(NB))*c1,ld);float n=smoothstep(.05,.7,t.a)+.02;a1+=min(t.rgb,vec3(6.))*n;k1+=n;}
+    vec3 rc=mix(a1/k1,a0/max(k0,1e-4),k0/float(NA));
+    float near=k0/float(NA),fk=(floorF+(.8-floorF)*pow(1.-nv,3.5)+.07*near)*mix(1.15,.62,smoothstep(.2,.5,ro)); // resin over trowelled concrete; what the seal reflects no longer reaches the concrete, so dark legs darken it
+    Fr=mix(Fr,vec3(fk),reflOn);en=mix(en,rc,reflOn);so=mix(so,max(so,.85),reflOn);df*=1.-Fr.g;}
 #endif
   vec3 sp=en*Fr*so*hz;
   float sg=sm*ggx(N,V,sunW,max(a,.03));vec3 sl=vec3(11.,9.1,6.8)*(F0+(1.-F0)*.04)*sg;sl/=1.+max(sl.r,sl.g)*.18;sp+=sl;
-  if(uF.w>0.){float fc=(.04+.96*pow(1.-max(dot(normalize(G+(N-G)*.35),V),0.),5.))*uF.w;vec3 Nc=normalize(G+(N-G)*.35),Rc=reflect(-V,Nc);float rc=.16+pr*.35+sc*.4;vec3 cc=vec3(sh.x);if(uOn>0.)cc=probe(id.x,Rc,rc);
-    float cg=sm*ggx(Nc,V,sunW,rc*rc);sp=sp*(1.-fc)+cc*fc*so+vec3(11.,9.1,6.8)*.04*uF.w*cg/(1.+cg*.1);df*=1.-fc;} // lacquer
+  if(uF.w>0.){float fc=(.04+.96*pow(1.-max(dot(normalize(G+(N-G)*.35),V),0.),5.))*uF.w;
+#ifndef SSR
+    vec3 Nc=normalize(G+(N-G)*.35);float rc=.16+pr*.35+sc*.4;
+#endif
+    vec3 Rc=reflect(-V,Nc);vec3 cc=vec3(sh.x);if(uOn>0.)cc=probe2(id,w1,Rc,rc);
+#ifdef SSR
+    cc=cc*so*(1.-ss.a)+ss.rgb;
+#endif
+   
+    float cg=sm*ggx(Nc,V,sunW,rc*rc);
+#ifndef SSR
+    cc*=so;
+#endif
+    sp=sp*(1.-fc)+cc*fc+vec3(11.,9.1,6.8)*.04*uF.w*cg/(1.+cg*.1);df*=1.-fc;} // lacquer
   if(uF.z>0.)col+=B*(al*.7+.05)*uF.z*pow(1.-nv,3.5); // cloth fibres catch light at the edge
   col+=B*df+sp;
 #ifdef GLASS
-  float th=min(1./max(abs(dot(G,V)),.12),6.),fg=.045+.955*pow(1.-nv,5.);float hzg=pr*.10+sc*.10;vec3 gc=en*fg+sl+B*hzg*.8;float ga=clamp(uK.y*(.35+.65*th*.5)+fg+hzg,0.,1.);
+  float th=min(1./max(abs(dot(G,V)),.12),6.),fg=.045+.955*pow(1.-nv,5.);
+#ifdef PANE
+  fg=1.-pow(1.-fg,2.6); // double glazing: four faces, most of them count
+#ifdef HQ
+  en=en*.58+.42*probe2(id,w1,reflect(-V,normalize(N+vec3(.007,.030,.007))),ro); // the second pane is never quite parallel: a faint copy beside every reflection
+#endif
+  en*=1.+uGl.x*smoothstep(1.2,4.5,max(en.r,en.g)); // lamps are clipped in the probe: give their mirror images back the strength of a bulb
+#endif
+  float hzg=pr*.10+sc*.10;
+#ifdef PANE
+  // nothing added on top of snow can be seen, so the pane mostly takes light away: a little absorption, mist at the cold bottom edge with runs in it, smears at hand height that show against the light
+  float tow=pow(max(dot(-V,sunW),0.),4.),hand=smoothstep(.75,1.05,vP.y)*smoothstep(1.75,1.35,vP.y),run=texture2D(tM,vec2((vP.x+vP.z)*2.3,vP.y*.06)).a;
+  float mist=smoothstep(.62,.12,vP.y+(ma.a-.5)*.30+(run-.5)*.35),smr=(ma.a*.05+hand*smoothstep(.45,.8,ma.b)*.16)*(.35+1.6*tow);
+  hzg=clamp(mist*uGl.y+smr,0.,.8);
+  vec3 gc=en*fg+sl+vec3(.92,.97,1.05)*uGl.z*hzg;float ga=clamp(uGl.w+fg*.5+hzg,0.,1.);gc+=vec3(.02,.05,.035)*uGl.w*uGl.z;
+#else
+  vec3 gc=en*fg+sl+B*hzg*.8;float ga=clamp(uK.y*(.35+.65*th*.5)+fg+hzg,0.,1.);
+#endif
   gl_FragColor=vec4(gc+uC*B*uK.y*.25,ga);
 #else
   vec3 em=uE;
@@ -168,7 +227,7 @@ void main(){
   gl_FragColor=vec4(col+em,1.);
 #endif
 }`.replaceAll('PI_','3.14159265');
-export function build(scene,{L,tex,B},maxAniso){
+export function build(scene,{L,tex,B},maxAniso,quality=1){
   const mats={},groups={arch:[],furn:[],prop:[],veg:[],ph:[],out:[],glass:[]},one=(r,g,b)=>{const t=new T.DataTexture(new Uint8Array([r,g,b,255]),1,1);t.needsUpdate=true;return t},white=one(255,255,255),plain=one(128,128,255);
   for(const n in tex)tex[n].anisotropy=Math.min(maxAniso,8);tex.detail.anisotropy=2;
   for(const k in L.lm){const t=tex['lm_'+k];t.wrapS=t.wrapT=T.ClampToEdgeWrapping;t.anisotropy=2;t.generateMipmaps=false;t.minFilter=T.LinearFilter}
@@ -176,14 +235,14 @@ export function build(scene,{L,tex,B},maxAniso){
   const zone=z=>{const q=(L.probes||PROBES).slice(0,NP).map((p,i)=>p[3]===z?i:-1).filter(i=>i>=0);return q.length?new T.Vector2(q[0],q[q.length-1]+1):new T.Vector2(0,1)}; // probes of a zone stand together in the list
   const mat=c=>{const id=c.m+c.lit+c.g+c.z;if(mats[id])return mats[id];const d={...DEF,...L.mats[c.m]},out=c.g==='out';if(/_glass$/.test(c.m)&&!d.t)d.glass=.05; // clock glass: life.js lights the dial behind it
     
-    const s=d.s||.45,w=Array.isArray(d.w)?d.w:[d.w||d.s||1,d.w||d.s||1],gl=!!d.glass,df={};if(gl)df.GLASS=1;else if(out)df.OUTSIDE=1;if(d.refl)df.FLOOR=1;if(d.alpha===2)df.CUT=1;if(c.lit==='lm')df.LM=1;if(c.lit==='v')df.VL=1;
+    const s=d.s||.45,w=Array.isArray(d.w)?d.w:[d.w||d.s||1,d.w||d.s||1],gl=!!d.glass,df={};const hq={ssr:0};if(gl)df.GLASS=1;if(c.g==='glass')df.PANE=1;else if(out)df.OUTSIDE=1;if(d.refl)df.FLOOR=1;if(d.alpha===2)df.CUT=1;if(c.lit==='lm')df.LM=1;if(c.lit==='v')df.VL=1;if(!out&&!d.refl&&!d.sheen&&!d.shade&&!d.leaf&&!d.liq&&(gl||d.coat||d.m||(d.rough??.5)<.6||/wood|oak|stone|leather/.test(d.d||''))){hq.ssr=d.coat?2:1}
     const e=d.e||[0,0,0,0],data=dkey(d),screen=c.m==='screen'||c.m==='exit';
     const un={...U,tC:{value:d.t?tex[d.t]:white},tD:{value:data?tex[data]:plain},tM:{value:tex.detail},tG:{value:d.g?tex[d.g]:tex.detail},uG:{value:new T.Vector2(d.g?d.gt:0,d.g?d.gr:0)},uC:{value:screen?new T.Color(e[3],e[3],e[3]):new T.Color(d.c)},uE:{value:screen?new T.Color(0,0,0):new T.Color(e[0],e[1],e[2]).multiplyScalar(e[3])},
       uP:{value:new T.Vector4(d.rough??(data?1:.5),d.m||0,data?d.k:0,d.g?0:d.micro*.12)},uD:{value:new T.Vector4(d.micro,1/d.mt,1/(d.mm||(d.print>.3?.42:1.7)),d.print)},uF:{value:new T.Vector4(d.scuff,d.wear,d.sheen,d.coat)},uTr:{value:new T.Vector4(d.leaf,s,d.liq,d.brush)},
       uU:{value:d.s?new T.Vector2(d.s/w[0],d.s/w[1]):new T.Vector2(1,1)},uK:{value:new T.Vector3(s,d.glass||0,d.shade)},uZ:{value:zone(c.z)},uL:{value:c.lit==='lm'?L.lm[c.g]:L.maxLit},tL:{value:c.lit==='lm'?tex['lm_'+c.g]:null}};
     const m=new T.ShaderMaterial({name:c.m,vertexShader:VS,fragmentShader:FS,uniforms:un,defines:df,side:d.two||gl?T.DoubleSide:T.FrontSide,forceSinglePass:true});
     if(gl){m.transparent=true;m.depthWrite=false;m.blending=T.CustomBlending;m.blendSrc=T.OneFactor;m.blendDst=T.OneMinusSrcAlphaFactor;m.blendSrcAlpha=T.ZeroFactor;m.blendDstAlpha=T.OneFactor}
-    m.userData={zone:c.z,d};if(!out||d.t)m.userData.plain={uuid:m.uuid,isMeshStandardMaterial:true,transparent:gl,side:m.side,color:un.uC.value,map:d.t?tex[d.t]:null,alphaTest:d.alpha===2?.45:0,lightMap:c.lit==='lm'?tex['lm_'+c.g]:null,lightMapIntensity:c.lit==='lm'?L.lm[c.g]*PI:1,emissive:un.uE.value,emissiveIntensity:1}; // what post.js needs for its cheap mirror and sun-map versions
+    m.userData={zone:c.z,d,...hq};if(!out||d.t)m.userData.plain={uuid:m.uuid,isMeshStandardMaterial:true,transparent:gl,side:m.side,color:un.uC.value,map:d.t?tex[d.t]:null,alphaTest:d.alpha===2?.45:0,lightMap:c.lit==='lm'?tex['lm_'+c.g]:null,lightMapIntensity:c.lit==='lm'?L.lm[c.g]*PI:1,emissive:un.uE.value,emissiveIntensity:1}; // what post.js needs for its cheap mirror and sun-map versions
     mats[id]=m;return m};
   for(const c of L.chunks){
     const vb=new Uint8Array(c.nv*20),ib=new Uint8Array(c.ni*4);D.decodeVertexBuffer(vb,c.nv,20,B.subarray(c.vo,c.vo+c.vl));D.decodeIndexBuffer(ib,c.ni,4,B.subarray(c.io,c.io+c.il));
@@ -206,7 +265,7 @@ export function build(scene,{L,tex,B},maxAniso){
     for(let i=0;i<q.count;i+=3){let a=[];for(let k=0;k<3;k++){const x=q.getX(i+k),y=q.getY(i+k),z=q.getZ(i+k);a.push(Math.atan2(z,x)/(2*PI)+.5);w[(i+k)*2+1]=1-Math.acos(Math.max(-1,Math.min(1,y/180)))/PI}
       const mx=Math.max(...a);for(let k=0;k<3;k++)w[(i+k)*2]=mx-a[k]>.5?a[k]+1:a[k]}
     idx.setAttribute('uv',new T.BufferAttribute(w,2));sky.geometry=idx}
-  scene.add(sky);groups.sky=sky;return{groups,mats:Object.values(mats),sun}
+  scene.add(sky);groups.sky=sky;detail(Object.values(mats),quality);return{groups,mats:Object.values(mats),sun}
 }
 // ---------------------------------------------------------------- reflection probes, made once while loading: room -> cube -> blurred octahedral layers in one texture array
 export function probes(R,scene,W,hide=[]){

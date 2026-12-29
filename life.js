@@ -176,7 +176,7 @@ export function createLife(scene,camera,level,U,{renderer:R,world:W,calm=false}=
   // ================ per frame
   let hold=0,time=0,brewT=0,breath=0,bph=0,q=2;const bend=V3();
   const api={noReflect:own.filter(o=>o!==liq),mugs:M,sun:sunMap,field,swayMaterial,uniforms:u,parts:{snow,dust,steam,liq,mist,birds,bm},info:{plants:plants.list.length,lamps,panels:panels.length,mugs:M.length,clock:!!clock},
-    setQuality(n){q=n;sg.setDrawRange(0,SN[n]);dg.setDrawRange(0,DN[n]);mist.visible=n>0;birds.userData.on=true;u.uSway.value=calm?0:1},
+    setQuality(n){n=Math.min(2,n);q=n;sg.setDrawRange(0,SN[n]);dg.setDrawRange(0,DN[n]);mist.visible=n>0;birds.userData.on=true;u.uSway.value=calm?0:1},
     brew(s){brewT=s;},
     order(text,ready=false){if(text){uF.value=3;hold=7}ord=text?{text,ready}:null;drawPages(cv,ord);stx.needsUpdate=true},
     showPage(n=-1){uF.value=n},

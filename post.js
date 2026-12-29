@@ -5,13 +5,16 @@
 //   and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission
 //   notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 import * as T from 'three';
+import {detail} from './reflect.js';
 
 // ------------------------------------------------------------------ quality tiers
 // mp: most internal pixels (millions); dpr: cap for the canvas; min: lowest internal scale; refl: mirror width in px
 export const TIERS=[
-  {mp:.62,dpr:1.25,min:.45,refl:0,  shafts:0,ao:0,dof:0,bloom:4,rs:2},
-  {mp:1.7,dpr:1.5, min:.62,refl:480,shafts:7,ao:6,dof:1,bloom:5,rs:2},
-  {mp:8.4,dpr:2,   min:.60,refl:1280,shafts:12,ao:10,dof:1,bloom:6,rs:4}];
+  {mp:.62,dpr:1.25,min:.45,refl:0,  shafts:0,ao:0,dof:0,bloom:4,rs:2,ssr:0},
+  {mp:1.7,dpr:1.5, min:.62,refl:480,shafts:7,ao:6,dof:1,bloom:5,rs:2,ssr:7},
+  {mp:8.4,dpr:2,   min:.60,refl:1280,shafts:12,ao:10,dof:1,bloom:6,rs:4,ssr:18},
+  // Ultra, only by choice: full resolution always, small screens are drawn larger and scaled down (ss), 30 fps is allowed
+  {mp:8.4,dpr:3,   min:.85,refl:2048,shafts:28,ao:22,dof:1,bloom:6,rs:4,ssr:44,ss:1.5,floor:30}];
 export function guessQuality(gl,touch=false){
   const e=gl.getExtension('WEBGL_debug_renderer_info'),n=String((e&&gl.getParameter(e.UNMASKED_RENDERER_WEBGL))||gl.getParameter(gl.RENDERER)||'');
   if(touch||/swiftshader|llvmpipe|software|basic render|mali|adreno|powervr/i.test(n))return 0;
@@ -39,7 +42,7 @@ export class Governor{
     const dt=now-this.drawn;this.drawn=now;this.push(dt);return Math.min(.05,dt/1000)}
   sample(ms){this.gpu=this.gpu?this.gpu*.88+Math.min(ms,this.gpu*1.6)*.12:ms}   // milliseconds on the graphics chip, one spike does not count much
   set(s){this.gpu*=(s/this.scale)**2;this.scale=s}
-  get target(){return Math.max(1000/FLOOR,1000*this.div/(this.hz||60))}
+  get target(){return Math.max(1000/(this.floor||FLOOR),1000*this.div/(this.hz||60))}
   push(dt){
     const t=this.target,s=dt/1000;if(this.hold>0){this.hold-=s;return}
     this.win.push(dt);this.calm+=s;if(this.win.length<30)return;
@@ -93,7 +96,7 @@ void main(){ivec2 p=ivec2(gl_FragCoord.xy)*2;float d=dz(p),z=lin(d);ivec2 b=ivec
 const BLUR=`uniform sampler2D tLow;uniform ivec2 uUsed;out vec4 o;void main(){ivec2 p=ivec2(gl_FragCoord.xy);float z=texelFetch(tLow,p,0).z;vec3 a=vec3(0.);
   for(int y=-2;y<2;y++)for(int x=-2;x<2;x++){vec3 s=texelFetch(tLow,clamp(p+ivec2(x,y),ivec2(0),uUsed-1),0).xyz;float w=1./(1.+abs(s.z-z)*60./z)+1e-4;a+=vec3(s.xy,1.)*w;}o=vec4(a.xy/a.z,z,1.);}`;
 
-const TAA=`uniform sampler2D tCur,tDepth,tHist,tLow;uniform ivec2 uUsed,uLowUsed;uniform vec2 uHUsed,uHSize,uJit;uniform mat4 uInvVP,uCurVP,uPrevVP;uniform float uReset,uHeld;uniform vec3 uSunC;out vec4 o;
+const TAA=`uniform sampler2D tCur,tDepth,tHist,tLow,tLowP;uniform vec2 uLowPrev;uniform ivec2 uUsed,uLowUsed;uniform vec2 uHUsed,uHSize,uJit;uniform mat4 uInvVP,uCurVP,uPrevVP;uniform float uReset,uHeld;uniform vec3 uSunC;out vec4 o;
 ${TC}${LIN}
 vec3 yc(vec3 c){return vec3(c.r*.25+c.g*.5+c.b*.25,c.r*.5-c.b*.5,-c.r*.25+c.g*.5-c.b*.25);}
 vec3 rgb(vec3 c){float t=c.x-c.z;return vec3(t+c.y,c.x+c.z,t-c.y);}
@@ -108,7 +111,7 @@ void main(){ivec2 p=ivec2(gl_FragCoord.xy),hi=uUsed-1;vec2 uv=gl_FragCoord.xy/ve
   vec3 add=vec3(0.);float ao=1.;
 #endif
   vec3 m=vec3(0.),m2=vec3(0.),cur=vec3(0.);float ws=0.;
-  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec3 c=yc(comp(max(texelFetch(tCur,clamp(p+ivec2(x,y),ivec2(0),hi),0).rgb,vec3(0.))*ao+add));m+=c;m2+=c*c;vec2 r=vec2(x,y)-uJit;float w=exp(-1.9*dot(r,r));cur+=c*w;ws+=w;}
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec3 c=yc(comp(max(texelFetch(tCur,clamp(p+ivec2(x,y),ivec2(0),hi),0).rgb,vec3(0.))*ao+add));m+=c;m2+=c*c;vec2 r=vec2(x,y)-uJit;float w=exp(-2.29*dot(r,r));cur+=c*w;ws+=w;}
   cur/=ws;m/=9.;vec3 sg=sqrt(max(m2/9.-m*m,vec3(0.)));
   vec4 w=uInvVP*vec4((vec2(q)+.5)/vec2(uUsed)*2.-1.,d*2.-1.,1.);vec4 a=uCurVP*w,b=uPrevVP*w;vec2 vel=(a.xy/a.w-b.xy/b.w)*.5;if(uHeld>0.&&lin(d)<uHeld)vel=vec2(0.);
   vec2 hu=uv-vel;float px=length(vel*vec2(uUsed));
@@ -119,7 +122,12 @@ void main(){ivec2 p=ivec2(gl_FragCoord.xy),hi=uUsed-1;vec2 uv=gl_FragCoord.xy/ve
   vec3 H=yc(max(h.rgb/h.a,vec3(0.)));
   // pull the history into the colours around this pixel (no ghosts); tighter while moving
   float gm=mix(1.6,1.05,sat(px*.5));vec3 dv=H-m,u=abs(dv)/(sg*gm+1e-4);float mu=max(u.x,max(u.y,u.z));vec3 Hc=mu>1.?m+dv/mu:H;
-  float al=mix(.06,.12,sat(px/6.));al=mix(al,.22,sat((mu-1.)*.25)*sat(px));al=max(al,.9*sat(1.-texelFetch(tCur,p,0).a)); // moving particles (life.js) are not averaged over time
+  float al=mix(.06,.12,sat(px/6.));al=mix(al,.22,sat((mu-1.)*.25)*sat(px));
+#if LOWRES
+  {ivec2 c=ivec2(hu*uLowPrev),l=ivec2(uLowPrev)-1;float mn=1e9,mx=0.;for(int i=0;i<9;i++){float e=texelFetch(tLowP,clamp(c+ivec2(i%3-1,i/3-1),ivec2(0),l),0).z;mn=min(mn,e);mx=max(mx,e);}
+   float bad=max(smoothstep(1.02,1.06,b.w/(mx+.01)),smoothstep(1.02,1.06,mn/(b.w+.01)));if(uHeld>0.&&lin(d)<uHeld)bad=0.;al=max(al,.55*bad*sat(mu*1.5-.6));}
+#endif
+ al=max(al,.9*sat(1.-texelFetch(tCur,p,0).a)); // moving particles (life.js) are not averaged over time
   o=vec4(max(rgb(mix(Hc,cur,al)),vec3(0.)),1.);}`;
 
 // bloom: a quarter-size start (16 pixels per output pixel), then dual filter down and up. alpha carries log luminance for the eye
@@ -133,7 +141,8 @@ void main(){float s=0.,w=0.;for(int y=0;y<6;y++)for(int x=0;x<8;x++){vec2 u=(vec
   float ev=clamp((uA.x-s/w)*uA.y,-uA.z,uA.z),z=1e9;for(int i=0;i<9;i++){vec2 k=vec2(i%3-1,i/3-1)*.012+.5;z=min(z,lin(texelFetch(tDepth,ivec2(k*vec2(uUsed)),0).r));}if(uFocus>0.)z=uFocus;z=min(z,60.);
   vec4 h=texelFetch(tOld,ivec2(0),0);float a=uA.w<0.?1.:1.-exp(-uA.w*(ev<h.r?2.2:1.1)),b=uA.w<0.?1.:1.-exp(-uA.w*7.);o=vec4(mix(h.r,ev,a),1./mix(1./max(h.g,.05),1./z,b),0.,1.);}`;
 
-const COC=`uniform float uDof;float coc(float z,float f){return clamp((1./f-1./z)*uDof,-1.,1.);}\n`;
+// uDk: x nearest focus distance, y part of the range that stays perfectly sharp, z how much things in front of the focus may blur
+const COC=`uniform float uDof;uniform vec3 uDk;float coc(float z,float f){float c=(1./max(f,uDk.x)-1./z)*uDof;return clamp(c>0.?max(c-uDk.y,0.):min(c+uDk.y,0.)*uDk.z,-1.,1.);}\n`;
 const DOFA=`uniform sampler2D tSrc,tDepth,tEye;uniform ivec2 uUsed;uniform vec2 uS,uFull;out vec4 o;${LIN}${COC}${TC}
 void main(){float f=texelFetch(tEye,ivec2(0),0).g;ivec2 p=ivec2(gl_FragCoord.xy)*2;float z=min(lin(texelFetch(tDepth,min(p,uUsed-1),0).r),lin(texelFetch(tDepth,min(p+1,uUsed-1),0).r));o=vec4(texture(tSrc,min(gl_FragCoord.xy*2.*uFull,uS-uFull*.5)).rgb,coc(z,f)*.5+.5);}`;
 const DOFB=`uniform sampler2D tSrc;uniform vec2 uS,uTx;uniform float uRad;out vec4 o;void main(){vec2 u=min(gl_FragCoord.xy*uTx,uS-uTx*.5);vec4 c=texture(tSrc,u);float cc=c.a*2.-1.;vec3 a=c.rgb;float w=1.,nr=0.;
@@ -229,22 +238,22 @@ export function createPipeline(R,scene,camera,opts={}){
   const V=(x=0,y=0)=>new T.Vector2(x,y),tri=new T.BufferGeometry();tri.setAttribute('position',new T.BufferAttribute(new Float32Array([-1,-1,0,3,-1,0,-1,3,0]),3));
   const quad=new T.Mesh(tri),qs=new T.Scene(),qc=new T.OrthographicCamera(-1,1,1,-1,0,1);quad.frustumCulled=false;qs.add(quad);qs.matrixWorldAutoUpdate=false;qc.updateMatrixWorld();
   // uniforms shared by all passes
-  const S={tDepth:{value:null},uUsed:{value:V()},uLowUsed:{value:V()},uS:{value:V(1,1)},uNF:{value:V()},uInvVP:{value:new T.Matrix4()},uCurVP:{value:new T.Matrix4()},uPrevVP:{value:new T.Matrix4()},tEye:{value:null},uDof:{value:0}};
+  const S={tDepth:{value:null},uUsed:{value:V()},uLowUsed:{value:V()},uS:{value:V(1,1)},uNF:{value:V()},uInvVP:{value:new T.Matrix4()},uCurVP:{value:new T.Matrix4()},uPrevVP:{value:new T.Matrix4()},tEye:{value:null},uDof:{value:0},uDk:{value:new T.Vector3(.6,.1,0)}};
   const look={uExp:{value:1.231},uBloom:{value:.055},uCon:{value:1.24},uPiv:{value:.615},uSat:{value:1.06},uChr:{value:1.08},uVig:{value:.16},uBlk:{value:.004},uAspect:{value:1},uCool:{value:new T.Vector3(.985,1.0,1.02)},uWarm:{value:new T.Vector3(1.006,1.,.992)},
-    uTh:{value:3.2},uSunC:{value:new T.Vector3(1.,.86,.68).multiplyScalar(.0055)},uAO:{value:1},uSharp:{value:.75},uGrain:{value:.016},eyeKey:-2.75,eyeGain:.22,eyeMax:.45};
+    uTh:{value:3.2},uSunC:{value:new T.Vector3(1.,.86,.68).multiplyScalar(.0055)},uAO:{value:1.5},uSharp:{value:.75},uGrain:{value:.016},eyeKey:-2.75,eyeGain:.22,eyeMax:.45};
   const mats=[],P=(fs,u,def={})=>{const m=new T.RawShaderMaterial({glslVersion:T.GLSL3,vertexShader:VS,fragmentShader:HEAD+fs,uniforms:u,defines:def,depthTest:false,depthWrite:false,blending:T.NoBlending});mats.push(m);return m};
   const val=v=>({value:v}),B0=new T.Vector3(),B1=new T.Vector3();
   const gu0=val(V()),mLow=P(LOW,{tDepth:S.tDepth,tSun:val(null),uUsed:S.uUsed,uInvVP:S.uInvVP,uSunM:val(new T.Matrix4()),uEye:val(new T.Vector3()),uSunD:val(new T.Vector3()),uB0:val(B0),uB1:val(B1),uProj:val(V()),uAO:look.uAO,uNF:S.uNF},{SHAFTS:0,AO:0}),
     mBlur=P(BLUR,{tLow:val(null),uUsed:S.uLowUsed}),
-    mTaa=P(TAA,{tCur:val(null),tDepth:S.tDepth,tHist:val(null),tLow:val(null),uUsed:S.uUsed,uLowUsed:S.uLowUsed,uHUsed:val(V()),uHSize:val(V()),uJit:val(V()),uInvVP:S.uInvVP,uCurVP:S.uCurVP,uPrevVP:S.uPrevVP,uReset:val(1),uHeld:val(0),uSunC:look.uSunC,uNF:S.uNF},{LOWRES:0}),
+    mTaa=P(TAA,{tCur:val(null),tDepth:S.tDepth,tHist:val(null),tLow:val(null),tLowP:val(null),uLowPrev:val(V()),uUsed:S.uUsed,uLowUsed:S.uLowUsed,uHUsed:val(V()),uHSize:val(V()),uJit:val(V()),uInvVP:S.uInvVP,uCurVP:S.uCurVP,uPrevVP:S.uPrevVP,uReset:val(1),uHeld:val(0),uSunC:look.uSunC,uNF:S.uNF},{LOWRES:0}),
     mPre=P(PRE,{tSrc:val(null),uS:S.uS,uTx:val(V()),uTh:look.uTh}),mDown=P(DOWN,{tSrc:val(null),uTx:val(V())}),mUp=P(UP,{tSrc:val(null),tAdd:val(null),uTx:val(V()),uK:val(.6)}),
     mEye=P(EYE,{tSrc:val(null),tOld:val(null),tDepth:S.tDepth,uUsed:S.uUsed,uA:val(new T.Vector4()),uFocus:val(0),uNF:S.uNF}),
-    mDofA=P(DOFA,{tSrc:val(null),tDepth:S.tDepth,tEye:S.tEye,uUsed:S.uUsed,uS:S.uS,uFull:val(V()),uNF:S.uNF,uDof:S.uDof}),mDofB=P(DOFB,{tSrc:val(null),uS:gu0,uTx:val(V()),uRad:val(8)}),
+    mDofA=P(DOFA,{tSrc:val(null),tDepth:S.tDepth,tEye:S.tEye,uUsed:S.uUsed,uS:S.uS,uFull:val(V()),uNF:S.uNF,uDof:S.uDof,uDk:S.uDk}),mDofB=P(DOFB,{tSrc:val(null),uS:gu0,uTx:val(V()),uRad:val(8)}),
     gu={tSrc:val(null),tBloom:val(null),tEye:S.tEye,tDof:val(null),uS:S.uS,uDs:gu0,uDt:val(V()),uExp:look.uExp,uBloom:look.uBloom,uCon:look.uCon,uPiv:look.uPiv,uSat:look.uSat,uChr:look.uChr,uVig:look.uVig,uBlk:look.uBlk,uAspect:look.uAspect,uCool:look.uCool,uWarm:look.uWarm},
     mGrade=P(GRADE,gu,{DOF:0,BLOOM:1}),mGradeDof=P(GRADE,gu,{DOF:1,BLOOM:1}),
     mEasu=P(EASU,{tSrc:val(null),uIn:S.uUsed,uOut:val(V())}),mRcas=P(RCAS,{tSrc:val(null),uUsed:val(V()),uSharp:look.uSharp,uGrain:look.uGrain,uT:val(0)}),mCopy=P(COPY,{tSrc:val(null),uS:S.uS});
   const rt=(w,h,o={})=>new T.WebGLRenderTarget(Math.max(1,Math.round(w)),Math.max(1,Math.round(h)),{type:HF,depthBuffer:false,minFilter:T.LinearFilter,magFilter:T.LinearFilter,generateMipmaps:false,...o});
-  let q=opts.quality??guessQuality(gl,opts.touch),tier=TIERS[q],main,hist=[],low=[],ldr,up,bl=[],dof=[],eye=[rt(1,1),rt(1,1)],refl=null,sunRT=null,cssW=1,cssH=1,dpr=1,outW=1,outH=1,aW=1,aH=1,frame=0,time=0,fresh=2;
+  let q=opts.quality??guessQuality(gl,opts.touch),tier=TIERS[q],main,hist=[],low=[],ldr,up,bl=[],dof=[],eye=[rt(1,1),rt(1,1)],refl=null,pyr=null,sunRT=null,cssW=1,cssH=1,dpr=1,outW=1,outH=1,aW=1,aH=1,frame=0,time=0,fresh=2;
   const gov=new Governor(),prevUsed=V(),lastP=new T.Vector3(1e9),lastD=new T.Vector3(),J=V(),v1=new T.Vector3(),v2=new T.Vector3(),vp=new T.Matrix4();
   const stats={q,scale:1,out:[0,0],internal:[0,0],gpu:0,cpu:0,hz:0,pass:{}};
   // ---------------- timing
@@ -290,16 +299,17 @@ export function createPipeline(R,scene,camera,opts={}){
   let dust=null;function makeDust(){const n=900,p=new Float32Array(n*3),g=new T.BufferGeometry();for(let i=0;i<n;i++){p[i*3]=B0.x+Math.random()*(B1.x-B0.x);p[i*3+1]=.15+Math.random()*3.4;p[i*3+2]=B0.z+Math.random()*(B1.z-B0.z)}g.setAttribute('position',new T.BufferAttribute(p,3));
     dust=new T.Points(g,new T.ShaderMaterial({glslVersion:null,vertexShader:DUSTV,fragmentShader:DUSTF,uniforms:{tSun:mLow.uniforms.tSun,uSunM:mLow.uniforms.uSunM,uT:val(0),uPx:val(700)},transparent:true,blending:T.AdditiveBlending,depthWrite:false}));dust.frustumCulled=false;dust.renderOrder=7;scene.add(dust)}
   // ---------------- targets. Allocated once per window size; the governor only moves the used rectangle, so nothing is ever re-allocated while playing
-  const drop=()=>{for(const t of[main,...hist,...low,ldr,up,...bl.flat(),...dof,refl])t?.dispose();main?.depthTexture?.dispose();hist=[];low=[];bl=[];dof=[];refl=up=main=ldr=null};
+  const drop=()=>{for(const t of[main,...hist,...low,ldr,up,...bl.flat(),...dof,refl,pyr])t?.dispose();main?.depthTexture?.dispose();hist=[];low=[];bl=[];dof=[];refl=up=main=ldr=pyr=null};
   function alloc(){
-    drop();tier=TIERS[q];dpr=Math.min(opts.dpr??(globalThis.devicePixelRatio||1),tier.dpr);outW=Math.max(1,Math.round(cssW*dpr));outH=Math.max(1,Math.round(cssH*dpr));R.setPixelRatio(1);R.setSize(outW,outH,false);
+    drop();tier=TIERS[q];if(opts.world?.mats)detail(opts.world.mats,q);dpr=Math.min(opts.dpr??(globalThis.devicePixelRatio||1),tier.dpr);if(tier.ss)dpr*=Math.max(1,Math.min(tier.ss,Math.sqrt(tier.mp*1e6/(cssW*cssH*dpr*dpr))));gov.floor=tier.floor;outW=Math.max(1,Math.round(cssW*dpr));outH=Math.max(1,Math.round(cssH*dpr));R.setPixelRatio(1);R.setSize(outW,outH,false);
     const mx=Math.min(1,Math.sqrt(tier.mp*1e6/(outW*outH)));aW=Math.ceil(outW*mx);aH=Math.ceil(outH*mx);gov.limits(Math.min(mx,Math.max(.4,tier.min*mx)),mx);if(gov.q!==q){gov.scale=mx;gov.q=q}gov.gpu=stats.gpu=0;gov.reset();
-    main=rt(aW,aH,{depthBuffer:true,samples:api.samples??(aW*aH>4.2e6?2:tier.rs)});main.depthTexture=new T.DepthTexture(aW,aH,T.UnsignedIntType);S.tDepth.value=main.depthTexture;hist=[rt(aW,aH),rt(aW,aH)];
-    const lo=tier.shafts||tier.ao;if(lo)low=[rt(aW/2+1,aH/2+1,{minFilter:T.NearestFilter,magFilter:T.NearestFilter}),rt(aW/2+1,aH/2+1,{minFilter:T.NearestFilter,magFilter:T.NearestFilter})];mTaa.defines.LOWRES=lo?1:0;mTaa.needsUpdate=true;mLow.defines.SHAFTS=tier.shafts;mLow.defines.AO=tier.ao;mLow.needsUpdate=true;
+    main=rt(aW,aH,{depthBuffer:true,samples:api.samples??(aW*aH>4.2e6&&!tier.ss?2:tier.rs)});main.depthTexture=new T.DepthTexture(aW,aH,T.UnsignedIntType);S.tDepth.value=main.depthTexture;hist=[rt(aW,aH),rt(aW,aH)];
+    const lo=tier.shafts||tier.ao;if(lo)low=[0,1,2].map(()=>rt(aW/2+1,aH/2+1,{minFilter:T.NearestFilter,magFilter:T.NearestFilter}));mTaa.defines.LOWRES=lo?1:0;mTaa.needsUpdate=true;mLow.defines.SHAFTS=tier.shafts;mLow.defines.AO=tier.ao;mLow.needsUpdate=true;
     ldr=rt(aW,aH,{type:T.UnsignedByteType});if(mx<.999||tier.min<1)up=rt(outW,outH,{type:T.UnsignedByteType});
     let w=Math.max(8,Math.min(480,aW/4)),h=w*outH/outW;for(let i=0;i<tier.bloom;i++){bl.push([rt(w,h),i<tier.bloom-1?rt(w,h):null]);w/=2;h/=2}
     if(tier.dof)dof=[rt(aW/2+1,aH/2+1),rt(aW/2+1,aH/2+1)];
     if(tier.refl){const rw=Math.min(tier.refl,Math.round(aW*.6));refl=rt(rw,rw*outH/outW,{depthBuffer:true,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter})}if(U.reflMap)U.reflMap.value=refl?.texture||null;
+    if(U.uSrC){if(tier.ssr&&low.length)pyr=rt(aW/2,aH/2,{generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter});U.uSrC.value=pyr?.texture||null;U.uSrN.value=tier.ssr;U.uSrT.value=q>1?.055:.09;U.uSrP.value.set(0,1,6,0)}
     camera.aspect=outW/outH;camera.updateProjectionMatrix();look.uAspect.value=outW/outH;fresh=2;Object.assign(stats,{q,out:[outW,outH]})}
   const halton=(i,b)=>{let f=1,r=0;while(i>0){f/=b;r+=f*(i%b);i=Math.floor(i/b)}return r};
   // ---------------- one frame. state: {zoom 1..0.2, seat 0/1, focus metres or 0, held metres (things nearer than this move with the camera), cut true after a jump}
@@ -311,24 +321,27 @@ export function createPipeline(R,scene,camera,opts={}){
     // sub-pixel shift of the whole image, a new one each frame
     const n=(frame%8)+1;J.set(halton(n,2)-.5,halton(n,3)-.5);const pe=camera.projectionMatrix.elements,p8=pe[8],p9=pe[9];S.uCurVP.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);if(fresh)S.uPrevVP.value.copy(S.uCurVP.value);pe[8]=p8-J.x*2/uw;pe[9]=p9-J.y*2/uh;camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     if(dust){dust.material.uniforms.uT.value=time;dust.material.uniforms.uPx.value=pe[5]*uh*.5}
+    if(pyr){const o=U.uSrP.value;o.x=fresh||api.ssr===false?0:1;o.w=frame%16}
     if(prof)tb('scene');main.viewport.set(0,0,uw,uh);main.scissor.set(0,0,uw,uh);main.scissorTest=true;R.setRenderTarget(main);R.autoClear=true;R.render(scene,camera);R.autoClear=false;if(prof)te();
     vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);S.uInvVP.value.copy(vp).invert();const px=pe[0],py=pe[5];pe[8]=p8;pe[9]=p9;camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
-    if(low.length){const lw=Math.ceil(uw/2),lh=Math.ceil(uh/2);S.uLowUsed.value.set(lw,lh);mLow.uniforms.uEye.value.copy(v1);mLow.uniforms.uProj.value.set(px,py);pass('shafts+ao',mLow,low[0],lw,lh);mBlur.uniforms.tLow.value=low[0].texture;pass('shafts+ao blur',mBlur,low[1],lw,lh);mTaa.uniforms.tLow.value=low[1].texture}
+    if(low.length){low=[low[0],low[2],low[1]];mTaa.uniforms.tLowP.value=low[2].texture;mTaa.uniforms.uLowPrev.value.copy(S.uLowUsed.value);const lw=Math.ceil(uw/2),lh=Math.ceil(uh/2);S.uLowUsed.value.set(lw,lh);mLow.uniforms.uEye.value.copy(v1);mLow.uniforms.uProj.value.set(px,py);pass('shafts+ao',mLow,low[0],lw,lh);mBlur.uniforms.tLow.value=low[0].texture;pass('shafts+ao blur',mBlur,low[1],lw,lh);mTaa.uniforms.tLow.value=low[1].texture}
     const h0=hist[0],h1=hist[1],tu=mTaa.uniforms;tu.tCur.value=main.texture;tu.tHist.value=h0.texture;tu.uHUsed.value.copy(prevUsed);tu.uHSize.value.set(aW,aH);tu.uJit.value.copy(J);tu.uReset.value=fresh?1:0;tu.uHeld.value=st.held||0;pass('taa',mTaa,h1,uw,uh);hist=[h1,h0];prevUsed.set(uw,uh);S.uPrevVP.value.copy(S.uCurVP.value);const img=h1.texture;
+    // half-size copy with mip levels: next frame's reflections (reflect.js) read it together with the half-size depth
+    if(pyr){const pw=Math.max(1,Math.floor(uw/2)),ph=Math.max(1,Math.floor(uh/2));mCopy.uniforms.tSrc.value=img;pass('ssr colour',mCopy,pyr,pw,ph);U.uSrM.value.copy(S.uCurVP.value);U.uSrZ.value=low[1].texture;U.uSrS.value.set(pw/pyr.width,ph/pyr.height,uw/2/low[1].width,uh/2/low[1].height);U.uSrP.value.y=py*ph*.5;U.uSrP.value.x=0}
     // bloom and the eye
     {const n=bl.length;if(prof)tb('bloom');const was=prof;prof=false;mPre.uniforms.tSrc.value=img;mPre.uniforms.uTx.value.set(1/aW,1/aH);pass('',mPre,bl[0][0]);for(let i=1;i<n;i++){const s=bl[i-1][0];mDown.uniforms.tSrc.value=s.texture;mDown.uniforms.uTx.value.set(1/s.width,1/s.height);pass('',mDown,bl[i][0])}
       let s=bl[n-1][0];for(let i=n-2;i>=0;i--){mUp.uniforms.tSrc.value=s.texture;mUp.uniforms.tAdd.value=bl[i][0].texture;mUp.uniforms.uTx.value.set(.5/s.width,.5/s.height);pass('',mUp,bl[i][1]);s=bl[i][1]}gu.tBloom.value=s.texture;
       const e=mEye.uniforms;e.tSrc.value=bl[n-1][0].texture;e.tOld.value=eye[0].texture;e.uA.value.set(look.eyeKey,look.eyeGain,look.eyeMax,fresh?-1:dt);e.uFocus.value=st.focus||0;pass('',mEye,eye[1]);eye.reverse();S.tEye.value=eye[0].texture;prof=was;if(prof)te()}
     // depth of field: only with the zoom or in a seat
-    const zf=1-Math.min(1,st.zoom??1),ds=st.dof??Math.max(zf*1.15,(st.seat||0)*.32);let g=mGrade;if(tier.dof&&ds>.03){S.uDof.value=ds*.55;const dw=Math.ceil(uw/2),dh=Math.ceil(uh/2);gu0.value.set(uw*.5/dof[0].width,uh*.5/dof[0].height);gu.uDt.value.set(1/dof[0].width,1/dof[0].height);mDofA.uniforms.uFull.value.set(1/aW,1/aH);mDofA.uniforms.tSrc.value=img;pass('dof',mDofA,dof[0],dw,dh);mDofB.uniforms.tSrc.value=dof[0].texture;mDofB.uniforms.uTx.value.set(1/dof[0].width,1/dof[0].height);mDofB.uniforms.uRad.value=uh*.011;pass('dof',mDofB,dof[1],dw,dh);gu.tDof.value=dof[1].texture;g=mGradeDof}
+    const zf=1-Math.min(1,st.zoom??1),ds=st.dof??Math.max(zf*1.15,(st.seat||0)*.30);S.uDk.value.set(.62-.5*zf,.10*(1-zf),zf);let g=mGrade;if(tier.dof&&ds>.03){S.uDof.value=ds*.55;const dw=Math.ceil(uw/2),dh=Math.ceil(uh/2);gu0.value.set(uw*.5/dof[0].width,uh*.5/dof[0].height);gu.uDt.value.set(1/dof[0].width,1/dof[0].height);mDofA.uniforms.uFull.value.set(1/aW,1/aH);mDofA.uniforms.tSrc.value=img;pass('dof',mDofA,dof[0],dw,dh);mDofB.uniforms.tSrc.value=dof[0].texture;mDofB.uniforms.uTx.value.set(1/dof[0].width,1/dof[0].height);mDofB.uniforms.uRad.value=uh*.011;pass('dof',mDofB,dof[1],dw,dh);gu.tDof.value=dof[1].texture;g=mGradeDof}
     gu.tSrc.value=img;pass('grade',g,ldr,uw,uh);let src=ldr,sw=uw,sh=uh;
     if(uw!==outW||uh!==outH){mEasu.uniforms.tSrc.value=ldr.texture;mEasu.uniforms.uOut.value.set(outW,outH);pass('easu',mEasu,up);src=up;sw=outW;sh=outH}
     const ru=mRcas.uniforms;ru.tSrc.value=src.texture;ru.uUsed.value.set(sw,sh);ru.uT.value=(frame*7)%64;pass('rcas+grain',mRcas,null);
     if(!prof)te();R.autoClear=auto;R.shadowMap.autoUpdate=shadow;if(fresh)fresh--;
-    stats.cpu=stats.cpu*.9+(performance.now()-t0)*.1;gov.cpu=stats.cpu;stats.hz=gov.hz;
+    stats.cpu=stats.cpu*.9+(performance.now()-t0)*.1;gov.cpu=stats.cpu;stats.hz=gov.hz;stats.frames=(stats.frames||0)+1;
     if(gov.lower){gov.lower=false;if(q>0&&!opts.fixed&&!api.fixed){setQuality(q-1);opts.onQuality?.(q)}}}
   function setSize(w,h,d){cssW=w;cssH=h;opts.dpr=d;alloc()}
-  function setQuality(n){n=Math.max(0,Math.min(2,n|0));q=n;alloc()}
+  function setQuality(n){n=Math.max(0,Math.min(TIERS.length-1,n|0));if(n===q&&main)return;q=n;alloc()}
   tag();
   const api={render,setSize,setQuality,tag,look,stats,gov,fixed:false,timer:true,samples:undefined,sunShadow:{get texture(){return sunRT?.depthTexture},matrix:sunM},get quality(){return q},
     tick:now=>gov.tick(now),pause:()=>gov.reset(),cut:()=>{fresh=2},
