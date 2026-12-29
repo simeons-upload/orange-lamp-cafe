@@ -2,7 +2,7 @@
 import * as T from 'three';
 import {MeshoptDecoder as D} from './lib/meshopt_decoder.module.js';
 const PI=Math.PI,sun=new T.Vector3(.599,.342,.724).normalize(); // direction to the sun: same as in the bake
-export const U={reflMap:{value:null},reflMat:{value:new T.Matrix4()},reflOn:{value:0},sunV:{value:new T.Vector3()},texel:{value:new T.Vector2()}};
+export const U={reflMap:{value:null},reflMat:{value:new T.Matrix4()},reflOn:{value:0},sunV:{value:new T.Vector3()},texel:{value:new T.Vector2()},polish:{value:.5},frame:{value:0}};
 export async function load(progress){
   const L=await(await fetch('level.json')).json(),names=new Set(['sky']);
   for(const c of L.chunks){const m=L.mats[c.m];for(const k of 'tnr')if(m[k])names.add(m[k])}
@@ -16,20 +16,23 @@ export async function load(progress){
   const B=await bin;await D.ready;return{L,tex,B};
 }
 const patch=(m,o)=>{ // baked light replaces three's own ambient; reflections are dimmed where little light arrives
-  m.onBeforeCompile=s=>{Object.assign(s.uniforms,{sunV:U.sunV});if(o.refl)Object.assign(s.uniforms,{reflMap:U.reflMap,reflMat:U.reflMat,reflOn:U.reflOn,texel:U.texel});
+  m.onBeforeCompile=s=>{Object.assign(s.uniforms,{sunV:U.sunV});if(o.refl)Object.assign(s.uniforms,{reflMap:U.reflMap,reflMat:U.reflMat,reflOn:U.reflOn,texel:U.texel,polish:U.polish,frame:U.frame});
     if(o.lit==='v')s.vertexShader='attribute vec3 lit;varying vec3 vLit;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vLit=lit*lit;');
     if(o.refl)s.vertexShader='uniform mat4 reflMat;varying vec4 vRefl;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\n vRefl=reflMat*modelMatrix*vec4(transformed,1.);');
-    s.fragmentShader='uniform vec3 sunV;\n'+(o.lit==='v'?'varying vec3 vLit;\n':'')+(o.refl?'uniform sampler2D reflMap;uniform float reflOn;uniform vec2 texel;varying vec4 vRefl;\n':'')+s.fragmentShader.replace('#include <lights_fragment_maps>',`
+    s.fragmentShader='uniform vec3 sunV;\n'+(o.lit==='v'?'varying vec3 vLit;\n':'')+(o.refl?'uniform sampler2D reflMap;uniform float reflOn,polish,frame;uniform vec2 texel;varying vec4 vRefl;\n':'')+s.fragmentShader.replace('#include <lights_fragment_maps>',`
       vec3 bk=${o.lit==='v'?`vLit*${(o.max*PI).toFixed(4)}`:o.lit==='lm'?'texture2D(lightMap,vLightMapUv).rgb*lightMapIntensity':'vec3('+(o.flat||1).toFixed(3)+')'};
       irradiance+=bk;
       float lum=dot(bk,vec3(.3,.59,.11)),occ=clamp(lum*.55+.10,0.,1.);
+      ${o.refl?'material.roughness*=polish;':''}
       vec3 env=vec3(.35,.31,.28);
       #if defined(USE_ENVMAP)&&defined(ENVMAP_TYPE_PMREM)
       env=getIBLRadiance(geometryViewDir,geometryNormal,material.roughness);
       #endif
-      ${o.refl?`vec2 ru=vRefl.xy/vRefl.w;vec3 rc=vec3(0.);float rr=material.roughness;float dd=clamp(length(vViewPosition)*.10,.35,1.6);
-        for(int i=0;i<12;i++){float a=float(i)*2.39996+fract(sin(dot(gl_FragCoord.xy,vec2(12.99,78.23)))*43758.5)*6.28;float r=sqrt((float(i)+.5)/12.)*rr*.075/dd;rc+=min(textureLod(reflMap,ru+vec2(cos(a),sin(a)*1.7)*r+geometryNormal.xy*.0,1.6).rgb,vec3(6.));}
-        env=mix(env,rc/12.,reflOn);occ=mix(occ,1.,reflOn);`:''}
+      ${o.refl?`// polished floor: the mirror image (post.js) is sharp where things touch the floor and softens with their height (alpha of reflMap)
+        float rr=material.roughness;vec2 ru=vRefl.xy/vRefl.w;float vd=length(vViewPosition),sn=max(dot(geometryViewDir,normalize(vNormal)),.06),hh=min(textureLod(reflMap,ru,2.5).a,4.),tr=hh/sn;
+        vec2 rs=vec2(textureSize(reflMap,0));float cone=rr*rr*.62*tr/(vd+tr)+.0015,lod=clamp(log2(cone*rs.y*.55),0.,5.),ph=6.2832*fract(52.9829189*fract(dot(gl_FragCoord.xy+5.588238*frame,vec2(.06711056,.00583715))));vec3 rc=vec3(0.);
+        for(int i=0;i<5;i++){float a=float(i)*2.39996+ph,r=sqrt((float(i)+.5)/5.)*cone;rc+=min(textureLod(reflMap,ru+vec2(cos(a)*rs.y/rs.x,sin(a)*1.8)*r,lod).rgb,vec3(6.));}
+        env=mix(env,rc/5.,reflOn);occ=mix(occ,1.,reflOn);`:''}
       radiance+=env*occ;
       float sm=smoothstep(${o.lit==='v'?'2.6,5.0':'2.4,4.6'},lum);
       if(sm>0.){float nl=max(dot(geometryNormal,sunV),0.);vec3 gl=BRDF_GGX(sunV,geometryViewDir,geometryNormal,material)*vec3(11.,9.1,6.8)*nl*sm;reflectedLight.directSpecular+=gl/(1.+max(gl.r,max(gl.g,gl.b))*.35);}`)};

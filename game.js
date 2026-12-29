@@ -1,17 +1,11 @@
 import * as T from 'three';
 import {load,build,U} from './world.js';
-import {EffectComposer} from './lib/pp/EffectComposer.js';import {RenderPass} from './lib/pp/RenderPass.js';import {UnrealBloomPass} from './lib/pp/UnrealBloomPass.js';import {OutputPass} from './lib/pp/OutputPass.js';
+import {createPipeline} from './post.js';
 const $=i=>document.getElementById(i),cv=$('c'),touch=matchMedia('(pointer:coarse)').matches;if(touch)document.body.classList.add('touch');
-const R=new T.WebGLRenderer({canvas:cv,antialias:false,powerPreference:'high-performance'});R.toneMapping=T.AgXToneMapping;R.toneMappingExposure=1.12;
+const R=new T.WebGLRenderer({canvas:cv,antialias:false,powerPreference:'high-performance'});
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(66,1,.05,400);cam.rotation.order='YXZ';
-// quality adapts to the machine: 0 low, 1 medium, 2 high
-const GR={uCon:{value:1.14},uLift:{value:.035},uSat:{value:1.16}};let q=touch?0:2,comp,bloom,refl,PR=1;const maxPR=()=>Math.min(devicePixelRatio||1,[1,1.25,1.75][q]);
-const mirror=new T.PerspectiveCamera(),bias=new T.Matrix4().set(.5,0,0,.5,0,.5,0,.5,0,0,.5,.5,0,0,0,1);
-function setup(){comp?.dispose?.();const rt=new T.WebGLRenderTarget(8,8,{type:T.HalfFloatType,samples:q?4:2});comp=new EffectComposer(R,rt);comp.addPass(new RenderPass(scene,cam));bloom=new UnrealBloomPass(new T.Vector2(256,256),.07,.5,3.0);if(q)comp.addPass(bloom);const out=new OutputPass();out.material.fragmentShader=out.material.fragmentShader.replace(/}\s*$/,`
-    vec3 g=gl_FragColor.rgb;g=clamp((g-.40)*uCon+.40+uLift,0.,1.);g=mix(g,g*g*(3.-2.*g),.35);float l=dot(g,vec3(.2126,.7152,.0722));gl_FragColor.rgb=clamp(mix(vec3(l),g,uSat),0.,1.);
-    gl_FragColor.rgb+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/255.;\n}`).replace('void main','uniform float uCon,uLift,uSat;\nvoid main');Object.assign(out.material.uniforms,GR);comp.addPass(out);
-  refl?.dispose();refl=q?new T.WebGLRenderTarget(8,8,{type:T.HalfFloatType,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter}):null;U.reflMap.value=refl?.texture||null;U.reflOn.value=q?1:0;size()}
-function size(){const w=innerWidth,h=innerHeight;PR=maxPR();R.setPixelRatio(PR);R.setSize(w,h,false);comp.setPixelRatio(PR);comp.setSize(w,h);refl?.setSize(Math.round(w*PR*.5),Math.round(h*PR*.5));cam.aspect=w/h;cam.updateProjectionMatrix()}
+// the frame pipeline (post.js) picks its quality from the graphics chip and holds 60 fps by itself
+let pipe;const size=()=>{pipe.setSize(innerWidth,innerHeight,devicePixelRatio||1)};
 // ------------------------------------------------ player
 const P={x:0,y:0,yaw:0,pitch:-.02,eye:1.64,vx:0,vy:0,bob:0,zoom:1,zt:1,seat:null,back:null,t:1},keys={};let L,W,run=false,drink=null,inter=null,time=0;
 const DR=[['Flat white','#c98a55'],['Cappuccino','#e59a92'],['Espresso','#3a2a22'],['Hot cocoa','#8a3b2c']];
@@ -69,7 +63,6 @@ const te=e=>{for(const t of e.changedTouches){if(tc[t.identifier]?.mv){sx=sy=0;$
 $('act').onclick=use;$('snd').onclick=()=>{mute=!mute;$('snd').textContent=mute?'Sound off':'Sound on';if(master)master.gain.value=mute?0:.8;cv.focus()};$('full').onclick=()=>{(document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen())?.catch?.(()=>{});cv.focus()};
 $('go').onclick=()=>{audio();run=true;$('intro').classList.add('off');$('hud').classList.add('on');goal('Order a warm drink at the screens near the entrance.');Object.assign(P,{x:L.spawn[0],y:L.spawn[1],yaw:L.spawn[2],pitch:-.02});cv.focus();lock()};
 // ------------------------------------------------ frame
-let motes;function dust(){const n=420,p=new Float32Array(n*3);for(let i=0;i<n;i++){p[i*3]=-9+Math.random()*14;p[i*3+1]=.2+Math.random()*3;p[i*3+2]=2.2-Math.random()*8}const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(p,3));motes=new T.Points(g,new T.PointsMaterial({color:'#ffe2b8',size:.006,transparent:true,opacity:.5,depthWrite:false}));motes.frustumCulled=false;scene.add(motes)}
 const ease=t=>t*t*(3-2*t),angd=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
 function move(dt){
   if(P.seat){const f=(keys.KeyW||keys.ArrowUp||keys.KeyS||keys.ArrowDown||keys.KeyA||keys.KeyD||Math.hypot(sx,sy)>.6);if(P.t<1){P.t=Math.min(1,P.t+dt/.9);const k=ease(P.t),s=P.seat,a=P.from;P.x=a[0]+(s[0]-a[0])*k;P.y=a[1]+(s[1]-a[1])*k;P.eye=a[2]+(s[3]-a[2])*k;const b=P.y2??0;P.yaw=a[3]+angd(a[3],s[2])*k;P.pitch=a[4]+(-.1-a[4])*k}else if(f)stand();return}
@@ -88,26 +81,19 @@ function cup(dt){
   cupG.visible=true;if(drink.s==='ready'){const p=L.points.pickup;cupG.position.copy(toW(p[0],p[1],p[2]));cupG.quaternion.identity()}
   else{P.sip=Math.max(0,(P.sip||0)-dt);const a=P.sip>0?Math.sin(Math.PI*(1-P.sip/1.5)):0,v=new T.Vector3(.17-.17*a,-.215+.075*a,-.42+.22*a);cupG.position.copy(v.applyQuaternion(cam.quaternion).add(cam.position));cupG.quaternion.setFromEuler(new T.Euler(a*.75,cam.rotation.y-.5,0,'YXZ'))}
   for(const s of steam.children){const p=(s.userData.p+time*.28)%1;s.position.set(Math.sin(p*7+s.userData.p*9)*.012,p*.13,Math.cos(p*5)*.008);s.scale.setScalar(.03+p*.06);s.material.opacity=.20*Math.sin(Math.PI*p)*(drink.left/4)}}
-const v1=new T.Vector3(),v2=new T.Vector3();
-function reflect(){ // the floor mirrors the room from below
-  if(!refl)return;v1.setFromMatrixPosition(cam.matrixWorld);v2.set(0,0,-1).applyQuaternion(cam.quaternion).add(v1);mirror.position.set(v1.x,-v1.y,v1.z);mirror.up.set(0,1,0).applyQuaternion(cam.quaternion);mirror.up.y*=-1;mirror.up.negate();mirror.lookAt(v2.x,-v2.y,v2.z);
-  mirror.projectionMatrix.copy(cam.projectionMatrix);mirror.updateMatrixWorld();U.reflMat.value.copy(bias).multiply(mirror.projectionMatrix).multiply(mirror.matrixWorldInverse);
-  const G=W.groups,hide=[...G.floor,...G.out,...G.ph,motes,cupG],was=hide.map(o=>o.visible);hide.forEach(o=>o.visible=false);const tm=R.toneMapping;R.toneMapping=T.NoToneMapping;R.setRenderTarget(refl);R.clear();R.render(scene,mirror);R.setRenderTarget(null);R.toneMapping=tm;hide.forEach((o,i)=>o.visible=was[i])}
-let last=performance.now(),ft=[],warm=0;
 export function frame(dt){time+=dt;if(run&&!$('menu').classList.contains('on'))move(dt);P.zoom+=(P.zt-P.zoom)*Math.min(1,dt*9);const f=2*Math.atan(Math.tan((cam.aspect<1?78:62)*Math.PI/360)*P.zoom)*180/Math.PI;if(Math.abs(f-cam.fov)>.001){cam.fov=f;cam.updateProjectionMatrix()}
-  place();cam.updateMatrixWorld();cup(dt);U.sunV.value.copy(W.sun).transformDirection(cam.matrixWorldInverse);motes.rotation.y=time*.004;
+  place();cam.updateMatrixWorld();cup(dt);U.sunV.value.copy(W.sun).transformDirection(cam.matrixWorldInverse);
   if(run){inter=find();$('act').classList.toggle('on',!!inter);$('dot').classList.toggle('hit',!!inter);if(inter){const t=(touch?'':'E  ')+inter.t;if($('act').textContent!==t)$('act').textContent=t}}
-  reflect();comp.render(dt)}
-function loop(now){requestAnimationFrame(loop);if(document.hidden){last=now;return}const dt=Math.min(.05,(now-last)/1000);if(now-last<150)ft.push(now-last);last=now;frame(dt);
-  if(ft.length>90){ft.sort((a,b)=>a-b);const m=ft[45];ft=[];if(++warm>1&&m>24&&q>0&&!window.__noAdapt){q--;setup()}}}
+  pipe.render(dt,{zoom:P.zoom,seat:P.seat?P.t:0,held:drink?.s==='hold'?.62:0,cut:!!P.dbg&&!dt})}
+function loop(now){requestAnimationFrame(loop);if(document.hidden){pipe.pause();return}const dt=pipe.tick(now);if(dt)frame(dt)}
 (async()=>{try{
   const bar=$('go').querySelector('i'),lab=$('go').querySelector('span'),D=await load(p=>{bar.style.width=Math.min(100,p*100)+'%';lab.textContent='Loading '+Math.min(99,Math.round(p*100))+'%'});
-  L=D.L;W=build(scene,D,R.capabilities.getMaxAnisotropy());W.groups.floor=W.groups.arch.filter(m=>m.userData.m==='floor');makeCup();dust();
+  L=D.L;W=build(scene,D,R.capabilities.getMaxAnisotropy());W.groups.floor=W.groups.arch.filter(m=>m.userData.m==='floor');makeCup();
   // reflections for everything but the floor: one light probe per room
   const pm=new T.PMREMGenerator(R);W.groups.glass.forEach(m=>m.visible=false);U.reflOn.value=0;const tm=R.toneMapping;R.toneMapping=T.NoToneMapping;const dummy=new T.DataTexture(new Uint8Array([90,80,70,255]),1,1);dummy.needsUpdate=true;U.reflMap.value=dummy;
   const env=[[.6,3.4,1.5],[-13.2,-.2,1.9]].map(p=>pm.fromScene(scene,0,.05,300,{position:toW(...p)}).texture);R.toneMapping=tm;W.groups.glass.forEach(m=>m.visible=true);for(const m of W.mats)if(m.isMeshStandardMaterial){m.envMap=env[m.userData.zone];m.needsUpdate=true}scene.environment=env[0];
-  addEventListener('resize',size);setup();frame(.016);lab.textContent='Walk in';bar.style.width='0';$('go').disabled=false;$('go').focus();
+  pipe=createPipeline(R,scene,cam,{world:W,U,sun:W.sun,maxLit:L.maxLit,touch});addEventListener('resize',size);size();frame(.016);lab.textContent='Walk in';bar.style.width='0';$('go').disabled=false;$('go').focus();
   const CAMS={wide:[[2.6,.6,1.62],-28,-3,.62],counter:[[-.2,3.4,1.6],4,-4,.75],lounge:[[-2.6,2.0,1.6],-112,-5,.62],garden:[[-10.6,.4,1.6],-72,-4,.6],table:[[.05,-.18,1.12],-8,-42,1],entrance:[[.8,4.6,1.62],28,-2,.62],lamps:[[-.6,-.2,1.5],8,22,.62],kitchen:[[-3.9,4.4,1.6],12,-3,.62]};
-  const shoot=async(names=Object.keys(CAMS),w=1280,h=720)=>{const pr=R.getPixelRatio();R.setPixelRatio(1);R.setSize(w,h,false);comp.setPixelRatio(1);comp.setSize(w,h);refl?.setSize(w/2,h/2);cam.aspect=w/h;for(const n of names){P.dbg=CAMS[n]||P.dbg;frame(0);const b=await new Promise(r=>cv.toBlob(r));await fetch('/save/'+n+'.png',{method:'POST',body:b})}P.dbg=null;size();return names.length};
-  if(location.hostname==='localhost')Object.assign(window,{__g:{shoot,CAMS,U,P,L,W,R,GR,bloom:()=>bloom,scene,cam,frame,keys,setQ:n=>{q=n;setup()},find,push,get drink(){return drink},get inter(){return inter},order,use}});requestAnimationFrame(loop)
+  const shoot=async(names=Object.keys(CAMS),w=1280,h=720,n=24)=>{pipe.setSize(w,h,1);for(const c of names){P.dbg=CAMS[c]||P.dbg;frame(0);for(let i=1;i<n;i++)frame(.016);const b=await new Promise(r=>cv.toBlob(r));await fetch('/save/'+c+'.png',{method:'POST',body:b})}P.dbg=null;size();return names.length};
+  if(location.hostname==='localhost')Object.assign(window,{__g:{shoot,CAMS,U,P,L,W,R,pipe,scene,cam,frame,keys,setQ:n=>pipe.setQuality(n),find,push,get drink(){return drink},get inter(){return inter},order,use}});requestAnimationFrame(loop)
 }catch(e){console.error(e);$('go').querySelector('span').textContent='Could not load the café';}})();
