@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {load,build,probes,U} from './world.js';
-import {createPipeline,guessQuality} from './post.js';
-import {createHands} from './hands.js';import {createLife} from './life.js';import {loadPeople} from './people.js';import {createAudio} from './audio.js';import {Player,HeldCup,push} from './player.js';
+import {createPipeline,guessQuality} from './post.js';import {createLight,LU,GLSL as LGLSL} from './light.js';
+import {createHands} from './hands.js';import {createLife} from './life.js';import {createArrival,createStart} from './arrive.js';import {loadPeople} from './people.js';import {createAudio} from './audio.js';import {Player,HeldCup,push} from './player.js';
 const $=i=>document.getElementById(i),cv=$('c'),touch=matchMedia('(pointer:coarse)').matches;if(touch)document.body.classList.add('touch');
 const R=new T.WebGLRenderer({canvas:cv,antialias:false,powerPreference:'high-performance'});
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(66,1,.05,400);cam.rotation.order='YXZ';
@@ -11,7 +11,7 @@ let pipe;const size=()=>{pipe.setSize(innerWidth,innerHeight,devicePixelRatio||1
 const calm=matchMedia('(prefers-reduced-motion:reduce)').matches,keys={};let P={zoom:1,zt:1},A=null,H=new HeldCup({calm}),life=null,people=null,L,W,run=false,drink=null,inter=null,time=0;
 const DR=[['Flat white','#c98a55'],['Cappuccino','#ecd0a8'],['Espresso','#3a2a22'],['Hot cocoa','#8a3b2c']];
 const toW=(x,y,z)=>new T.Vector3(x,z,-y); // plan metres -> three
-let mute=false;
+let mute=false,arr=null; // arr = arrive.js: start screen camera and the opening move
 // ------------------------------------------------ drink
 let cupG,HD,take=null,leave=0,tap=null; // hands.js: mug, hand and sleeve; take = picking the cup up, leave = lowering the empty cup, tap = finger on the order screen
 const surf={};function surface(i){ // what is in the cup, painted once per drink: crema, milk foam, latte art, cocoa dust
@@ -61,7 +61,10 @@ $('act').onclick=use;$('snd').onclick=()=>{mute=!mute;$('snd').textContent=mute?
 // graphics settings: Auto follows the graphics chip and may step down by itself; a chosen level stays
 const GFX=[['Auto','Picks the best level your computer can hold'],['Low','For weak laptops and older phones'],['Medium','For a MacBook Air and most laptops'],['High','For a gaming computer'],['Ultra','Everything on. Needs a strong graphics card']];
 let gfx=0,gfxAuto=1;try{gfx=Math.max(0,GFX.findIndex(g=>g[0]===localStorage.getItem('cafe-graphics')))}catch{}
-function gfxApply(i){gfx=i;try{localStorage.setItem('cafe-graphics',GFX[i][0])}catch{}if(pipe){pipe.fixed=i>0;pipe.setQuality(i?i-1:gfxAuto);life.setQuality(pipe.quality)}gfxMark()}
+// Ultra only: 2K-4K surfaces and relief (ultratex.js). Loaded when Ultra is chosen, freed when it is left; High stays on screen until everything is on the card
+let utx=null,ultraAt=null;const ultraTex=()=>{const on=pipe.quality>2;return on||utx?(utx??=import('./ultratex.js')).then(m=>m.set(pipe.quality>2,{R,scene,cam,W,L,at:v=>ultraAt?.(v)})).catch(e=>{utx=null;console.warn('Ultra surfaces: '+e.message)}):Promise.resolve()};
+const ultraAll=()=>Promise.all([ultraTex(),typeof dense==='undefined'?0:dense?.level(pipe.quality)]); // surfaces and dense furniture
+function gfxApply(i){gfx=i;try{localStorage.setItem('cafe-graphics',GFX[i][0])}catch{}if(pipe){pipe.fixed=i>0;pipe.setQuality(i?i-1:gfxAuto);life.setQuality(pipe.quality);ultraTex();W.setQuality?.(pipe.quality)}gfxMark()}
 function gfxMark(){[...$('gfxl').children].forEach((b,i)=>b.setAttribute('aria-checked',i===gfx))}
 let gfxT=0;function gfxShow(on){const back=$('gfx').classList.contains('on')&&!on;$('gfx').classList.toggle('on',on);clearInterval(gfxT);if(on){for(const k in keys)keys[k]=0;document.exitPointerLock?.();gfxMark();$('gfxl').children[gfx].focus();
   let n=pipe?.stats.frames||0,t=performance.now();const say=()=>{const m=performance.now(),f=pipe?.stats.frames||0;$('gfxs').textContent=pipe?.stats.internal?`${Math.round((f-n)*1000/(m-t))} frames per second at ${pipe.stats.internal.join(' x ')}${gfx?'':', '+GFX[pipe.quality+1][0]+' level'}`:'';n=f;t=m};$('gfxs').textContent='Measuring speed';gfxT=setInterval(say,1000)}
@@ -69,12 +72,14 @@ let gfxT=0;function gfxShow(on){const back=$('gfx').classList.contains('on')&&!o
 GFX.forEach(([n,d],i)=>{const b=document.createElement('button');b.setAttribute('role','radio');b.innerHTML='<b></b><span><strong></strong><small></small></span>';b.querySelector('strong').textContent=n;b.querySelector('small').textContent=d;b.onclick=()=>gfxApply(i);$('gfxl').append(b)});
 $('gfxl').onkeydown=e=>{const k={ArrowDown:1,ArrowUp:-1}[e.key];if(!k)return;e.preventDefault();e.stopPropagation();const a=[...$('gfxl').children];a[(a.indexOf(document.activeElement)+k+a.length)%a.length].focus()};
 $('gfxb').onclick=$('gfxi').onclick=()=>gfxShow(true);$('gfxd').onclick=()=>gfxShow(false);$('gfx').onclick=e=>{if(e.target===$('gfx'))gfxShow(false)};
-$('go').onclick=()=>{A.start();run=true;$('intro').classList.add('off');$('hud').classList.add('on');goal('Order a warm drink at the screens near the entrance.');P.place(L.spawn[0],L.spawn[1],L.spawn[2]);cv.focus();lock()};
+$('go').onclick=()=>{A.start();run=true;$('intro').classList.add('off');P.place(...arr.end);if(!arr.go())arrived();cv.focus();lock()};
+for(const n of['keydown','mousedown','touchstart'])addEventListener(n,e=>{if(run&&!e.repeat)arr.skip()},{passive:true}); // any key or tap ends the opening move
 // ------------------------------------------------ frame
 function move(dt){const I=P.input;I.f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0)-sy;I.r=(keys.KeyD?1:0)-(keys.KeyA?1:0)+sx;I.run=!!(keys.ShiftLeft||keys.ShiftRight);I.turn=(keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0)}
 function place(){
   if(P.dbg){const[p,y,t,f]=P.dbg;cam.position.copy(toW(...p));cam.rotation.set(t*Math.PI/180,-y*Math.PI/180,0);cam.fov=2*Math.atan(.5/(f*cam.aspect))*180/Math.PI;cam.updateProjectionMatrix();return}
-  if(!run){const t=calm?0:time*.05;const x=2.75+Math.sin(t)*.25,y=1.95+Math.cos(t)*.15;cam.position.copy(toW(x,y,1.55));const a=2.3+Math.sin(t*1.3)*.10;cam.rotation.set(-.015,a-Math.PI/2,0);return}
+  if(!run){arr.idle(step);return}
+  if(arr.on){if(!arr.place(step))arrived();return}
   const v=P.view;cam.position.copy(toW(v.x,v.y,v.z));cam.rotation.set(v.pitch,v.yaw-Math.PI/2,v.roll)}
 const v1=new T.Vector3(),v2=new T.Vector3(),cq=new T.Quaternion(),c2=new T.Quaternion(),ce=new T.Euler(0,0,0,'YXZ'),cp0=new T.Vector3(),cvel=new T.Vector3(),ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*t*(t*(6*t-15)+10)},TK=.72,TL=.66; // seconds until the grip is closed, seconds to lift
 function glide(g,dt){const k=1-Math.exp(-dt*7);P.x+=(g.x-P.x)*k;P.y+=(g.y-P.y)*k}
@@ -94,25 +99,32 @@ function cup(dt){
       v2.copy(p0).lerp(cupG.position,u);v2.y+=.05*Math.sin(Math.PI*Math.min(1,u*1.4))*(u<.72?1:0);cupG.position.copy(v2);c2.setFromEuler(ce.set(0,-.55,0));cupG.quaternion.copy(c2.slerp(cupG.quaternion,u));if(take.t>TK+TL)take=null}
     if(cupG.visible&&dt>0)cvel.copy(cupG.position).sub(cp0).divideScalar(dt).clampLength(0,3)}
   cupG.visible=true;cupG.updateMatrixWorld();if(drink.s==='hold')take?hand(dt,'take',take.t,null,take.t<TK):hand(dt,'hold');life.setCup(v1.set(0,.09,0).applyMatrix4(cupG.matrixWorld),drink.left/4*(H.sipping?.5:1),cvel)}
-export function frame(dt){time+=dt;if(run){if(panel())Object.assign(P.input,{f:0,r:0,turn:0});else move(dt);if((take&&take.t<TK)||(tap&&tap.t<.6))Object.assign(P.input,{f:0,r:0,turn:0});P.update(dt);A.update(dt,P.view)}P.zoom+=(P.zt-P.zoom)*Math.min(1,dt*9);const f=2*Math.atan(Math.tan((cam.aspect<1?78:62)*Math.PI/360)*P.zoom)*180/Math.PI;if(Math.abs(f-cam.fov)>.001){cam.fov=f;cam.updateProjectionMatrix()}
+let step=0;const arrived=()=>{$('hud').classList.add('on');goal('Order a warm drink at the screens near the entrance.')};
+export function frame(dt){time+=dt;step=dt;if(run){if(panel())Object.assign(P.input,{f:0,r:0,turn:0});else move(dt);if((take&&take.t<TK)||(tap&&tap.t<.6))Object.assign(P.input,{f:0,r:0,turn:0});P.update(dt);A.update(dt,P.view)}P.zoom+=(P.zt-P.zoom)*Math.min(1,dt*9);const f=2*Math.atan(Math.tan((cam.aspect<1?78:62)*Math.PI/360)*P.zoom)*180/Math.PI;if(Math.abs(f-cam.fov)>.001){cam.fov=f;cam.updateProjectionMatrix()}
   place();cam.updateMatrixWorld();cup(dt);U.sunV.value.copy(W.sun).transformDirection(cam.matrixWorldInverse);people?.update(dt,run?{x:P.view.x,y:P.view.y,eye:P.view.z}:{x:99,y:99,eye:1.6},cam);life.update(dt,run?{x:P.view.x,y:P.view.y,eye:P.view.z,yaw:P.yaw}:null);
   P.sk=(P.sk||0)+((P.seat?1:0)-(P.sk||0))*Math.min(1,dt*4);
-  if(run){inter=find();$('act').classList.toggle('on',!!inter);$('dot').classList.toggle('hit',!!inter);if(inter){const t=(touch?'':'E  ')+inter.t;if($('act').textContent!==t)$('act').textContent=t}}
+  if(run){inter=arr.on?null:find();$('act').classList.toggle('on',!!inter);$('dot').classList.toggle('hit',!!inter);if(inter){const t=(touch?'':'E  ')+inter.t;if($('act').textContent!==t)$('act').textContent=t}}
   pipe.render(dt,{zoom:P.zoom,seat:P.sk,held:(drink?.s==='hold'&&!(take&&take.t<TK))||leave?.62:0,cut:!!P.dbg&&!dt})}
 function loop(now){requestAnimationFrame(loop);if(document.hidden){pipe.pause();return}const dt=pipe.tick(now);if(dt)frame(dt)}
-(async()=>{try{
-  const bar=$('go').querySelector('i'),lab=$('go').querySelector('span'),D=await load(p=>{bar.style.width=Math.min(100,p*100)+'%';lab.textContent='Loading '+Math.min(99,Math.round(p*100))+'%'});
-  L=D.L;W=build(scene,D,R.capabilities.getMaxAnisotropy(),guessQuality(R.getContext(),touch));W.groups.floor=W.groups.arch.filter(m=>m.userData.m==='floor');makeCup();
-  P=Object.assign(new Player(L,{calm}),{zoom:1,zt:1});A=createAudio({level:L});A.preload();P.on={step:(f,v,s)=>A.step(f,v,s),sit:()=>A.sit(),stand:()=>A.stand()};
+(async()=>{const ST=createStart();try{
+  const early=fetch('level.json').then(r=>r.json()).then(l=>loadPeople({renderer:R,level:l,light:{U:LU,GLSL:LGLSL},quality:touch?0:2}));early.catch(()=>{});
+  const D=await load(p=>ST.at(p*.62),gfx?gfx-1:guessQuality(R.getContext(),touch));
+  L=D.L;await ST.step(.64);W=build(scene,D,R.capabilities.getMaxAnisotropy(),gfx?gfx-1:guessQuality(R.getContext(),touch));W.groups.floor=W.groups.arch.filter(m=>m.userData.m==='floor');makeCup();
+  {let t=performance.now(),i=0;const X=Object.values(D.tex);if(!touch)await Promise.all(Object.entries(D.tex).map(async([k,x])=>{if(k==='vol'||!(x.image instanceof HTMLImageElement)||!x.flipY)return;try{const b=await createImageBitmap(x.image,{imageOrientation:'flipY',premultiplyAlpha:'none',colorSpaceConversion:'none'});x.userData.small=await createImageBitmap(b,{resizeWidth:128,resizeHeight:128,resizeQuality:'high',premultiplyAlpha:'none',colorSpaceConversion:'none'});x.image=b;x.flipY=false}catch{}})); // unpacked beside the main thread, so the start screen keeps moving
+    for(const x of X){R.initTexture(x);i++;if(x.image instanceof ImageBitmap){const{width,height}=x.image;x.image.close();x.image={width,height,small:x.userData.small}}if(performance.now()-t>30){await ST.step(.64+.10*i/X.length,.12);t=performance.now()}}} // pictures to the graphics card in small portions
+  P=Object.assign(new Player(L,{calm}),{zoom:1,zt:1});arr=createArrival({P,cam,toW,calm,tall:()=>cam.aspect<1});L.spawn=arr.end;P.place(...arr.end);A=createAudio({level:L});P.on={step:(f,v,s)=>A.step(f,v,s),sit:()=>A.sit(),stand:()=>A.stand()};
   // reflections for everything but the floor: one light probe per room
-  { // all shaders at once, on every core, before the first picture needs them (same kind of target as the probes and the main pass, so nothing is compiled twice)
+  const warm=async()=>{ // all shaders at once, on every core, before the first picture needs them (same kind of target as the probes and the main pass, so nothing is compiled twice)
     const t=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType}),tm=R.toneMapping;R.toneMapping=T.NoToneMapping;R.setRenderTarget(t);await R.compileAsync(scene,cam);R.setRenderTarget(null);R.toneMapping=tm;t.dispose()}
+  const Lt=createLight(R,W,L,D.tex,{quality:gfx?gfx-1:guessQuality(R.getContext(),touch)});Lt.addCaster(cupG);
+  await ST.step(.76,1.2);await warm();await ST.step(.82,.5);
   scene.environment=probes(R,scene,W,[cupG]);
   // the people: their seats are taken, and nobody walks through them
-  people=await loadPeople({renderer:R,level:L,quality:touch?0:2});scene.add(people.group);L.circles.push(...people.colliders);{const t=new Set(people.seats);L.seats=L.seats.filter((_,i)=>!t.has(i))}
+  await ST.step(.87,.4);people=await early;scene.add(people.group);await ST.step(.90,.3);Lt.addCaster(people.casters);L.circles.push(...people.colliders);{const t=new Set(people.seats);L.seats=L.seats.filter((_,i)=>!t.has(i))}
   life=createLife(scene,cam,L,U,{renderer:R,world:W,calm});
-  pipe=createPipeline(R,scene,cam,{world:W,U,sun:W.sun,maxLit:L.maxLit,touch,dust:false,quality:gfx?gfx-1:undefined,onQuality:n=>{gfxAuto=n;life.setQuality(n)}});gfxAuto=gfx?guessQuality(R.getContext(),touch):pipe.quality;pipe.fixed=gfx>0;life.setQuality(pipe.quality);addEventListener('resize',size);size();frame(.016);lab.textContent='Walk in';bar.style.width='0';$('go').disabled=false;$('go').focus();
+  pipe=createPipeline(R,scene,cam,{world:W,U,light:Lt,sun:W.sun,maxLit:L.maxLit,touch,dust:false,quality:gfx?gfx-1:undefined,onQuality:n=>{gfxAuto=n;life.setQuality(n);ultraTex();W.setQuality?.(n)}});gfxAuto=gfx?guessQuality(R.getContext(),touch):pipe.quality;pipe.fixed=gfx>0;life.setQuality(pipe.quality);ultraTex();addEventListener('resize',size);if(pipe.quality>2){ultraAt=v=>ST.say('Loading Ultra',v);ultraAt(0);await Promise.race([ultraAll(),new Promise(r=>setTimeout(r,60000))]);ultraAt=null}size();await ST.step(.96,1);await warm();await ST.step(.99,.6);frame(.016);{const id=arr.idle;for(const s of[.12,.28,.42,.56,.7,.85,1,0]){arr.idle=()=>arr.peek(s);frame(.001);await new Promise(r=>setTimeout(r,0))}arr.idle=id;pipe.cut()} // the whole way once behind the start picture: everything reaches the card before it is needed
+  frame(.016);requestAnimationFrame(loop);await ST.ready();$('go').disabled=false;$('go').focus();A.prepare();
   const CAMS={wide:[[2.6,.6,1.62],-28,-3,.62],counter:[[-.2,3.4,1.6],4,-4,.75],lounge:[[-2.6,2.0,1.6],-112,-5,.62],garden:[[-10.6,.4,1.6],-72,-4,.6],table:[[.05,-.18,1.12],-8,-42,1],entrance:[[.8,4.6,1.62],28,-2,.62],lamps:[[-.6,-.2,1.5],8,22,.62],kitchen:[[-3.9,4.4,1.6],12,-3,.62]};
   const shoot=async(names=Object.keys(CAMS),w=1280,h=720,n=24)=>{pipe.setSize(w,h,1);for(const c of names){P.dbg=CAMS[c]||P.dbg;frame(0);for(let i=1;i<n;i++)frame(.016);const b=await new Promise(r=>cv.toBlob(r));await fetch('/save/'+c+'.png',{method:'POST',body:b})}P.dbg=null;size();return names.length};
-  if(location.hostname==='localhost')Object.assign(window,{__g:{shoot,CAMS,U,P,L,W,R,pipe,scene,cam,frame,keys,life,people,A,H,setQ:n=>{pipe.setQuality(n);life.setQuality(n)},find,push:(x,y,r)=>push(L,x,y,r),HD,get take(){return take},get tap(){return tap},get drink(){return drink},get inter(){return inter},order,use}});requestAnimationFrame(loop)
-}catch(e){console.error(e);$('go').querySelector('span').textContent='Could not load the café';}})();
+  if(location.hostname==='localhost')Object.assign(window,{__g:{Lt,scene,shoot,CAMS,U,P,L,W,R,pipe,scene,cam,frame,keys,life,people,A,H,setQA:async n=>{__g.setQ(n);await ultraAll();return utx&&(await utx).state},setQ:n=>{pipe.setQuality(n);life.setQuality(n);ultraTex()},find,push:(x,y,r)=>push(L,x,y,r),HD,get take(){return take},get tap(){return tap},get drink(){return drink},get inter(){return inter},order,use,get arr(){return arr}}})
+}catch(e){console.error(e);ST.fail()}})();

@@ -107,3 +107,11 @@ Framed photographs, labels, book spines and signs: made here (tools/posterphoto.
 MIT licence text for the Microsoft Rocketbox Avatar Library, Copyright (c) 2020 Microsoft Corporation:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Ultra surfaces (web/ultra/*.ktx2, graphics level Ultra only)
+- ambientCG, CC0: Concrete034 (floor), Wood049 (table tops), Fabric034 (felt), Metal009 (brushed steel). Changed, combined and recoloured here.
+- Poly Haven, CC0: oak_veneer_01 (stools and benches), fabric_leather_02 (leather), velour_velvet (velvet). Changed, combined and recoloured here.
+- Braided rug, plaster, terrazzo, paint chips, terracotta: made from scratch by a script, no source pictures.
+- Poly Haven (polyhaven.com), CC0: bark_willow_02 (bark), snowy_forest_path_02 (the park behind the windows).
+- Changed on models that are credited already (CC-BY asks us to say so): the print on "Folded Newspaper", the toaster, the wall clock and the cardboard boxes was replaced or cleaned.
+- Winter oaks, bushes and two magazine covers: made for this project.

@@ -5,6 +5,7 @@
 //   and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission
 //   notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 import * as T from 'three';
+import {LU,GLSL as SUNG} from './light.js';
 import {detail} from './reflect.js';
 
 // ------------------------------------------------------------------ quality tiers
@@ -194,7 +195,7 @@ void main(){ivec2 p=ivec2(gl_FragCoord.xy);vec3 b=G(0,-1),d=G(-1,0),e=G(0,0),f=G
 const COPY=`uniform sampler2D tSrc;uniform vec2 uS;out vec4 o;void main(){o=texture(tSrc,v*uS);}`;
 
 // cheap stand-in for baked materials in the mirror and the sun map: colour x baked light, no reflections, no normal maps. alpha = height above the floor
-const MIRV=`varying vec2 vU,vU1;varying vec3 vL;varying float vH;
+const MIRV=`varying vec3 vW,vN;varying vec2 vU,vU1;varying vec3 vL;varying float vH;
 #ifdef VLIT
 attribute vec3 lit;
 #endif
@@ -205,8 +206,8 @@ void main(){vU=uv;vL=vec3(0.);vU1=vec2(0.);
 #ifdef VLIT
  vL=lit*lit;
 #endif
- vec4 w=modelMatrix*vec4(position,1.);vH=w.y;gl_Position=projectionMatrix*viewMatrix*w;}`;
-const MIRF=`uniform sampler2D map,lmap;uniform vec3 color,emi;uniform float lk,cut;varying vec2 vU,vU1;varying vec3 vL;varying float vH;void main(){if(vH<-.02)discard;vec4 c=vec4(color,1.);
+ vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vN=normal;vH=w.y;gl_Position=projectionMatrix*viewMatrix*w;}`;
+const MIRF=`uniform vec3 sunC,sunW;uniform highp sampler2DShadow sunT;uniform mat4 sunM;varying vec3 vW,vN;uniform sampler2D map,lmap;uniform vec3 color,emi;uniform float lk,cut;varying vec2 vU,vU1;varying vec3 vL;varying float vH;void main(){if(vH<-.02)discard;vec4 c=vec4(color,1.);vec3 n=normalize(vN);if(!gl_FrontFacing)n=-n;float nl=max(dot(n,sunW),0.);if(nl>0.)nl*=textureGrad(sunT,(sunM*vec4(vW+n*.02,1.)).xyz-vec3(0.,0.,.0002),vec2(0.),vec2(0.));vec3 q=sunC*nl;
 #ifdef MAP
  c*=texture2D(map,vU);
 #endif
@@ -214,10 +215,10 @@ const MIRF=`uniform sampler2D map,lmap;uniform vec3 color,emi;uniform float lk,c
  if(c.a<cut)discard;
 #endif
 #ifdef LMAP
- c.rgb*=texture2D(lmap,vU1).rgb*lk;
+ c.rgb*=texture2D(lmap,vU1).rgb*lk+q;
 #endif
 #ifdef VLIT
- c.rgb*=vL*lk;
+ c.rgb*=vL*lk+q;
 #endif
 #ifdef FLAT
  c.rgb*=lk;
@@ -239,7 +240,7 @@ export function createPipeline(R,scene,camera,opts={}){
   const quad=new T.Mesh(tri),qs=new T.Scene(),qc=new T.OrthographicCamera(-1,1,1,-1,0,1);quad.frustumCulled=false;qs.add(quad);qs.matrixWorldAutoUpdate=false;qc.updateMatrixWorld();
   // uniforms shared by all passes
   const S={tDepth:{value:null},uUsed:{value:V()},uLowUsed:{value:V()},uS:{value:V(1,1)},uNF:{value:V()},uInvVP:{value:new T.Matrix4()},uCurVP:{value:new T.Matrix4()},uPrevVP:{value:new T.Matrix4()},tEye:{value:null},uDof:{value:0},uDk:{value:new T.Vector3(.6,.1,0)}};
-  const look={uExp:{value:1.231},uBloom:{value:.055},uCon:{value:1.24},uPiv:{value:.615},uSat:{value:1.06},uChr:{value:1.08},uVig:{value:.16},uBlk:{value:.004},uAspect:{value:1},uCool:{value:new T.Vector3(.985,1.0,1.02)},uWarm:{value:new T.Vector3(1.006,1.,.992)},
+  const look={uExp:{value:1.231},uBloom:{value:.055},uCon:{value:1.24},uPiv:{value:.615},uSat:{value:.97},uChr:{value:1.},uVig:{value:.16},uBlk:{value:.004},uAspect:{value:1},uCool:{value:new T.Vector3(.985,1.0,1.02)},uWarm:{value:new T.Vector3(1,1,1)},
     uTh:{value:3.2},uSunC:{value:new T.Vector3(1.,.86,.68).multiplyScalar(.0055)},uAO:{value:1.5},uSharp:{value:.75},uGrain:{value:.016},eyeKey:-2.75,eyeGain:.22,eyeMax:.45};
   const mats=[],P=(fs,u,def={})=>{const m=new T.RawShaderMaterial({glslVersion:T.GLSL3,vertexShader:VS,fragmentShader:HEAD+fs,uniforms:u,defines:def,depthTest:false,depthWrite:false,blending:T.NoBlending});mats.push(m);return m};
   const val=v=>({value:v}),B0=new T.Vector3(),B1=new T.Vector3();
@@ -271,7 +272,7 @@ export function createPipeline(R,scene,camera,opts={}){
     const vl=!!g.attributes.lit,k=m.uuid+vl;let c=cheap.get(k);if(c)return c;const d={};if(m.map){d.MAP=1;if(m.alphaTest>0)d.CUT=1}let lk=1;
     if(m.lightMap&&g.attributes.uv1){d.LMAP=1;lk=m.lightMapIntensity/Math.PI}else if(vl){d.VLIT=1;lk=opts.maxLit||6}else if(m.isMeshStandardMaterial){d.FLAT=1;lk=2.4/Math.PI}
     if(d.LMAP&&m.lightMap.channel===1)d.USE_UV1=1;
-    c=new T.ShaderMaterial({vertexShader:(d.LMAP?'attribute vec2 uv1;\n':'')+MIRV,fragmentShader:MIRF,defines:d,side:m.side,blending:T.NoBlending,uniforms:{map:val(m.map),lmap:val(m.lightMap),color:val(m.color),emi:val(m.emissive&&!m.emissiveMap?m.emissive.clone().multiplyScalar(m.emissiveIntensity):new T.Color(0)),lk:val(lk),cut:val(m.alphaTest)}});
+    c=new T.ShaderMaterial({vertexShader:(d.LMAP?'attribute vec2 uv1;\n':'')+MIRV,fragmentShader:MIRF,defines:d,side:m.side,blending:T.NoBlending,uniforms:{sunC:LU.sunC,sunW:LU.sunW,sunT:LU.sunT,sunM:LU.sunM,map:val(m.map),lmap:val(m.lightMap),color:val(m.color),emi:val(m.emissive&&!m.emissiveMap?m.emissive.clone().multiplyScalar(m.emissiveIntensity):new T.Color(0)),lk:val(lk),cut:val(m.alphaTest)}});
     if(m.emissiveMap)c.uniforms.emi.value.setScalar(.25);delete c.defines.USE_UV1;cheap.set(k,c);return c}
   const useCheap=list=>{swap.length=0;for(const o of list){const c=cheapFor(o);if(c){swap.push(o,o.material);o.material=c}}},undo=()=>{for(let i=0;i<swap.length;i+=2)swap[i].material=swap[i+1];swap.length=0};
   // ---------------- mirror: everything on layer 1. Rooms and furniture by default; add your own with mesh.layers.enable(1)
@@ -290,6 +291,7 @@ export function createPipeline(R,scene,camera,opts={}){
   // ---------------- sun map, drawn once
   const sunM=new T.Matrix4();
   function sunMap(){
+    if(opts.light){if(sunRT!==opts.light.map){const l=opts.light;sunRT=l.map;B0.copy(l.box.min);B1.copy(l.box.max);B0.y=Math.max(B0.y,0);sunM.copy(LU.sunM.value);mLow.uniforms.tSun.value=LU.sunT.value;mLow.uniforms.uSunM.value.copy(sunM);mLow.uniforms.uSunD.value.copy(LU.sunW.value)}return} // light.js has drawn it already
     if(sunRT||!opts.sun||!G.arch)return;const size=q>1?2048:1536,box=opts.bounds||new T.Box3();if(!opts.bounds)for(const m of G.arch){m.geometry.computeBoundingBox();box.union(m.geometry.boundingBox)}B0.copy(box.min);B1.copy(box.max);B0.y=Math.max(B0.y,0);
     sunRT=rt(size,size/2,{type:T.UnsignedByteType,depthBuffer:true});sunRT.depthTexture=new T.DepthTexture(size,size/2,T.UnsignedIntType);sunRT.depthTexture.compareFunction=T.LessEqualCompare;sunRT.depthTexture.minFilter=sunRT.depthTexture.magFilter=T.LinearFilter;
     const s=opts.sun.clone().normalize(),c=box.getCenter(new T.Vector3()),cam=new T.OrthographicCamera(-1,1,1,-1,0,1);cam.position.copy(c).addScaledVector(s,40);cam.lookAt(c);cam.updateMatrixWorld();const b2=new T.Box3();for(let i=0;i<8;i++)b2.expandByPoint(v1.set(i&1?B0.x:B1.x,i&2?B0.y:B1.y,i&4?B0.z:B1.z).applyMatrix4(cam.matrixWorldInverse));
@@ -316,7 +318,7 @@ export function createPipeline(R,scene,camera,opts={}){
   function render(dt=1/60,st={}){
     const t0=performance.now();poll();time+=dt;frame++;const auto=R.autoClear,shadow=R.shadowMap.autoUpdate;R.shadowMap.autoUpdate=false;if(!prof&&frame%3===0&&wait.length<8)tb('*');
     camera.updateMatrixWorld();v1.setFromMatrixPosition(camera.matrixWorld);v2.set(0,0,-1).applyQuaternion(camera.quaternion);if(st.cut||v1.distanceTo(lastP)>.7||v2.dot(lastD)<.5)fresh=Math.max(fresh,1);lastP.copy(v1);lastD.copy(v2);
-    if(U.frame)U.frame.value=frame%16;if(tier.shafts)sunMap();if(sunRT&&!dust&&opts.dust!==false)makeDust();if(dust)dust.visible=!!tier.shafts;reflect();
+    if(U.frame)U.frame.value=frame%16;if(tier.shafts||opts.light)sunMap();opts.light?.update(scene);if(sunRT&&!dust&&opts.dust!==false)makeDust();if(dust)dust.visible=!!tier.shafts;reflect();
     const sc=st.scale||gov.scale,uw=Math.min(aW,Math.max(16,Math.round(outW*sc))),uh=Math.min(aH,Math.max(16,Math.round(outH*sc)));S.uUsed.value.set(uw,uh);S.uS.value.set(uw/aW,uh/aH);S.uNF.value.set(camera.near,camera.far);stats.scale=sc;stats.internal=[uw,uh];
     // sub-pixel shift of the whole image, a new one each frame
     const n=(frame%8)+1;J.set(halton(n,2)-.5,halton(n,3)-.5);const pe=camera.projectionMatrix.elements,p8=pe[8],p9=pe[9];S.uCurVP.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);if(fresh)S.uPrevVP.value.copy(S.uCurVP.value);pe[8]=p8-J.x*2/uw;pe[9]=p9-J.y*2/uh;camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
@@ -341,7 +343,7 @@ export function createPipeline(R,scene,camera,opts={}){
     stats.cpu=stats.cpu*.9+(performance.now()-t0)*.1;gov.cpu=stats.cpu;stats.hz=gov.hz;stats.frames=(stats.frames||0)+1;
     if(gov.lower){gov.lower=false;if(q>0&&!opts.fixed&&!api.fixed){setQuality(q-1);opts.onQuality?.(q)}}}
   function setSize(w,h,d){cssW=w;cssH=h;opts.dpr=d;alloc()}
-  function setQuality(n){n=Math.max(0,Math.min(TIERS.length-1,n|0));if(n===q&&main)return;q=n;alloc()}
+  function setQuality(n){n=Math.max(0,Math.min(TIERS.length-1,n|0));if(n===q&&main)return;q=n;opts.light?.setQuality(q);alloc()}
   tag();
   const api={render,setSize,setQuality,tag,look,stats,gov,fixed:false,timer:true,samples:undefined,sunShadow:{get texture(){return sunRT?.depthTexture},matrix:sunM},get quality(){return q},
     tick:now=>gov.tick(now),pause:()=>gov.reset(),cut:()=>{fresh=2},

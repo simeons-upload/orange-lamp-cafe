@@ -25,14 +25,16 @@ float sunlit(){if(uSun<=0.)return 0.;vec4 h=uSunM*vec4(vP,1.);if(any(lessThan(h.
 uniform mat4 uCupI;uniform float uCup; // the mug's own shadow, worked out from its shape: on the fingers, and of the rim on the drink
 float cupShade(float in_){if(uCup<=0.)return 1.;vec3 p=(uCupI*vec4(vP,1.)).xyz,l=mat3(uCupI)*sunW;if(in_>.5){float t=(.0905-p.y)/max(l.y,.02);return smoothstep(.0415,.034,length(p.xz+l.xz*t));}
   float t=-dot(p.xz,l.xz)/max(dot(l.xz,l.xz),1e-4);if(t<=0.)return 1.;float d=length(p.xz+l.xz*t),y=p.y+l.y*(t-.025);return 1.-(1.-smoothstep(.035,.047,d))*(1.-smoothstep(.080,.102,y))*uCup;}
-const vec3 SUN=vec3(2.75,2.30,1.82),SUNS=vec3(11.,9.1,6.8);
+uniform vec3 sunC;
+#define SUN (sunC*.79)
+#define SUNS (sunC*3.1416)
 `;
 const SKINV=`uniform mat4 uB[18];uniform float uG,uPS;attribute vec4 corr,nh,tan,bi,bw,ao;varying vec3 vP,vN,vT,vB;varying vec2 vU;varying vec4 vA;
 void main(){vec3 p=position*uPS+corr.xyz*.01*uG,n=mix(normal,nh.xyz,uG);mat4 m=uB[int(bi.x)]*bw.x+uB[int(bi.y)]*bw.y+uB[int(bi.z)]*bw.z+uB[int(bi.w)]*bw.w;vec4 w=m*vec4(p,1.);
   vP=w.xyz;vN=mat3(m)*n;vT=mat3(m)*tan.xyz;vB=cross(vN,vT);vU=uv;vA=vec4(mix(ao.y,ao.x,uG),ao.z*.03,0.,0.);gl_Position=projectionMatrix*viewMatrix*w;}`;
 const SKINF=`uniform sampler2D tC,tD;
 void main(){pick();vec3 V=normalize(cameraPosition-vP),G=normalize(vN),Tn=normalize(vT),Bn=normalize(vB);vec3 al=texture2D(tC,vU).rgb;vec4 d=texture2D(tD,vU);vec2 b=(d.xy-.50196)*2.;float va=clamp(d.w*.25-dot(b,b),0.,.2);
-  vec3 N=normalize(G+(Tn*b.x+Bn*b.y)*1.5);float nv=max(dot(N,V),.03),o=vA.x,th=vA.y*1000.;
+  vec3 N=normalize(G+(Tn*b.x+Bn*b.y)*1.5);float nv=clamp(dot(N,V),.03,1.),o=vA.x,th=vA.y*1000.;
   // red light spreads far under the skin, blue hardly at all: each colour sees its own softened surface
   vec3 Nr=normalize(mix(G,N,.30)),Ng=normalize(mix(G,N,.62)),Nb=mix(G,N,.85);vec3 E=vec3(amb(Nr),amb(Ng),amb(Nb))*mix(vec3(1.),tint(G),.85),AO=pow(vec3(o),vec3(.62,.92,1.05));
   float s=sunlit()*cupShade(0.),s0=s;vec3 nl=vec3(dot(Nr,sunW),dot(Ng,sunW),dot(Nb,sunW)),wr=vec3(.30,.12,.07),dl=clamp((nl+wr)/(1.+wr),0.,1.);dl*=dl*.35+.65;s*=smoothstep(.22,.62,o+.25*nl.g);
@@ -41,14 +43,14 @@ void main(){pick();vec3 V=normalize(cameraPosition-vP),G=normalize(vN),Tn=normal
   vec3 tr=exp(-th*vec3(.26,.72,1.05));float bl=clamp((dot(-G,sunW)+.35)/1.35,0.,1.);col+=tr*vec3(.95,.42,.28)*al*(SUN*bl*bl*smoothstep(.0,.25,o)*s0*1.2+vec3(amb(-G))*.35*AO);
   float ro=clamp(d.z,.2,1.),a=min(sqrt(pow(ro,4.)+va*.5),1.);ro=sqrt(a);vec3 R=reflect(-V,N),F=fres(ro,nv,vec3(.028));float q=so(nv,o,a)*clamp(1.+1.4*dot(R,G),0.,1.);
   col*=1.-F.g;col+=mix(env(R,ro),env(R,ro*.62),.22)*F*q;
-  vec3 H=normalize(V+sunW);float nh=max(dot(N,H),0.),n2=max(dot(N,sunW),0.);vec3 sp=SUNS*(.028+.97*pow(1.-max(dot(V,H),0.),5.))*(ggx(nh,nv,n2,a)*.78+ggx(nh,nv,n2,a*.38)*.22)*s;col+=sp/(1.+sp.r*.18);
+  vec3 H=normalize(V+sunW);float nh=max(dot(N,H),0.),n2=max(dot(N,sunW),0.);vec3 sp=SUNS*(.028+.97*pow(1.-clamp(dot(V,H),0.,1.),5.))*(ggx(nh,nv,n2,a)*.78+ggx(nh,nv,n2,a*.38)*.22)*s;col+=sp/(1.+sp.r*.18);
   gl_FragColor=vec4(col,1.);}`;
 const WOOLV=`uniform mat4 uB[18];attribute vec4 tan,ao;varying vec3 vP,vN,vT,vB;varying vec2 vU;varying vec4 vA;
 void main(){float k=ao.w;float e=smoothstep(.40,.60,ao.z);mat4 m=(uB[0]*(1.-k)+uB[1]*k)*(1.-e)+uB[17]*e;vec4 w=m*vec4(position*.6,1.);vP=w.xyz;vN=mat3(m)*normal;vT=mat3(m)*tan.xyz;vB=cross(vN,vT)*tan.w;vU=uv;vA=ao;gl_Position=projectionMatrix*viewMatrix*w;}`;
 const WOOLF=`uniform sampler2D tC,tD;uniform vec3 uC1,uC2;
 float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}float vn(vec2 p){vec2 i=floor(p),f=p-i;f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+1.),f.x),f.y);}
 void main(){pick();vec3 V=normalize(cameraPosition-vP),G=normalize(vN)*(gl_FrontFacing?1.:-1.),Tn=normalize(vT),Bn=normalize(vB);float c=smoothstep(.35,.65,vA.y);vec4 d=mix(texture2D(tC,vU),texture2D(tD,vU),c);vec2 b=(d.xy-.50196)*2.;
-  vec3 N=normalize(G+(Tn*b.x+Bn*b.y)*1.5);float nv=max(dot(N,V),.03),ka=d.z*d.z,o=vA.x*(.18+.82*ka);
+  vec3 N=normalize(G+(Tn*b.x+Bn*b.y)*1.5);float nv=clamp(dot(N,V),.03,1.),ka=d.z*d.z,o=vA.x*(.18+.82*ka);
   // heather yarn: dark and light fibres twisted together, a slow drift from skein to skein
   float f=vn(vU*vec2(46.,150.)),g=vn(vU*vec2(17.,38.)+7.),h=vn(vU*vec2(150.,310.)),z=(gl_FrontFacing?1.:.45);vec3 al=mix(uC1,uC2,clamp(.42+(f-.5)*.42+(g-.5)*.30+(d.w-.5)*.6,0.,1.));al*=.88+.24*h;al*=.94+.12*vn(vU*vec2(3.,1.7));
   vec3 E=vec3(amb(normalize(mix(G,N,.8))))*mix(vec3(1.),tint(G),.85);float s=sunlit()*cupShade(0.)*smoothstep(.15,.5,o),nl=clamp((dot(N,sunW)+.18)/1.18,0.,1.);
@@ -58,17 +60,17 @@ const MUGV=`uniform float uG;attribute vec4 tan,ao;varying vec3 vP,vN,vT,vB;vary
 void main(){vec4 w=modelMatrix*vec4(position*.6,1.);vP=w.xyz;mat3 m=mat3(modelMatrix);vN=m*normal;vT=m*tan.xyz;vB=cross(vN,vT)*tan.w;vU=uv;vY=position.y*.6;vA=vec4(mix(ao.y,ao.x,uG),ao.zw,0.);gl_Position=projectionMatrix*viewMatrix*w;}`;
 const MUGF=`uniform sampler2D tC,tD;uniform float uLv;uniform vec3 uLc;varying float vY;
 void main(){pick();vec3 V=normalize(cameraPosition-vP),G=normalize(vN),Tn=normalize(vT),Bn=normalize(vB);vec3 al=texture2D(tC,vU).rgb;vec4 d=texture2D(tD,vU);vec2 b=(d.xy-.50196)*2.;float va=clamp(d.w*.25-dot(b,b),0.,.2);
-  vec3 N=normalize(G+Tn*b.x+Bn*b.y);float nv=max(dot(N,V),.03),o=vA.x,ro=clamp(d.z,.07,1.),in_=vA.y;
+  vec3 N=normalize(G+Tn*b.x+Bn*b.y);float nv=clamp(dot(N,V),.03,1.),o=vA.x,ro=clamp(d.z,.07,1.),in_=vA.y;
   float fw=min((dot(dFdx(vN),dFdx(vN))+dot(dFdy(vN),dFdy(vN)))*.3,.05),a=min(sqrt(pow(ro,4.)+va*.4+fw),1.);ro=sqrt(a);
   float wet=in_*smoothstep(.007,.0,vY-uLv);al=mix(al,al*mix(vec3(1.),uLc,.75),wet); // the drink colours the glaze just above it
   vec3 AO=pow(vec3(o),mix(vec3(1.),1.-al*.55,.8)),E=amb(N)*mix(vec3(1.),tint(G),.85);float s=sunlit();float nl=max(dot(N,sunW),0.);s*=in_>.5?cupShade(1.):smoothstep(.2,.55,o+.3*nl);
   vec3 R=reflect(-V,N),F=fres(ro,nv,vec3(.045));float q=so(nv,o,a)*clamp(1.+1.4*dot(R,G),0.,1.)*mix(1.,.35,in_);
-  vec3 col=al*(E*AO+SUN*nl*s)*(1.-F.g)+env(R,ro)*F*q;vec3 H=normalize(V+sunW);vec3 sp=SUNS*(.045+.95*pow(1.-max(dot(V,H),0.),5.))*ggx(max(dot(N,H),0.),nv,nl,a)*s;col+=sp/(1.+sp.r*.18);
+  vec3 col=al*(E*AO+SUN*nl*s)*(1.-F.g)+env(R,ro)*F*q;vec3 H=normalize(V+sunW);vec3 sp=SUNS*(.045+.95*pow(1.-clamp(dot(V,H),0.,1.),5.))*ggx(max(dot(N,H),0.),nv,nl,a)*s;col+=sp/(1.+sp.r*.18);
   gl_FragColor=vec4(col,1.);}`;
 const LIQV=`varying vec3 vP,vN,vT,vB;varying vec2 vU;varying vec4 vA;void main(){vec4 w=modelMatrix*vec4(position,1.);vP=w.xyz;vN=mat3(modelMatrix)*normal;vT=vB=vec3(0.);vA=vec4(1.);vU=uv;gl_Position=projectionMatrix*viewMatrix*w;}`;
 const LIQF=`uniform sampler2D tC;uniform float uLv;
 void main(){pick();vec3 V=normalize(cameraPosition-vP),G=normalize(vN);vec2 c=vU*2.-1.;float r=length(c),dp=clamp((.0905-uLv)/.04,.3,2.),o=mix(1.-.30*dp,1.-.62*min(dp,1.4),smoothstep(.55,1.,r));vec3 al=texture2D(tC,vU).rgb;al=mix(vec3(dot(al,vec3(.3,.59,.11))),al,.80);
-  vec3 N=normalize(G-vec3(c.x,0.,-c.y)*smoothstep(.90,1.,r)*.55);float l=dot(texture2D(tC,vU,2.).rgb,vec3(.33));N=normalize(N+vec3(dFdx(l),0.,dFdy(l))*.0);float nv=max(dot(N,V),.03);
+  vec3 N=normalize(G-vec3(c.x,0.,-c.y)*smoothstep(.90,1.,r)*.55);float l=dot(texture2D(tC,vU,2.).rgb,vec3(.33));N=normalize(N+vec3(dFdx(l),0.,dFdy(l))*.0);float nv=clamp(dot(N,V),.03,1.);
   vec3 E=amb(N)*mix(vec3(1.),tint(G),.85);float s=sunlit()*cupShade(1.);vec3 R=reflect(-V,N);float ro=.16+.16*smoothstep(.45,.8,l);vec3 F=fres(ro,nv,vec3(.022));
   gl_FragColor=vec4(al*(E*pow(vec3(o),1.-al*.5)+SUN*max(dot(N,sunW),0.)*s)*(1.-F.g)+env(R,ro)*F*mix(.45,.9,nv),1.);}`;
 // one pass per picture: three grey squares (normal x, normal y, roughness) -> rgba with the spread of the bumps in alpha, so far away bumps turn into roughness
