@@ -5,9 +5,14 @@
 // THICK: glass with a modelled wall (tumblers, domes, panes). At q=3 reflect.js takes over (ULTRA), so this part is only compiled without it.
 import * as T from 'three';
 export const PR={uBt:{value:null}};
+// Drinks, tuned in the finished room. Per product of level.json btl (order of blender/props.py): light left after 60 mm (rgb), cloudiness, colour of the cloud (rgb). null = as built.
+const DR=[[.5,.2,.02,1100,.46,.130,.007],[.84,.54,.12,80,.40,.180,.018],[.80,.10,.17,95,.35,.024,.045],[.6,.4,.03,1100,.53,.200,.008],[.36,.52,.14,420,.050,.115,.014],[.30,.005,.008,1,.20,.008,.011],[.66,.19,.016,1.2,.33,.090,.008],[.13,.022,.006,.5,.08,.022,.008],null,null,[.74,.055,.007,2.5,.45,.050,.007],
+  [.93,.62,.16,0,.5,.3,.1],[.60,.19,.024,0,.5,.3,.1],[.31,.10,.024,0,.5,.3,.1],[.54,.030,.050,0,.5,.3,.1],[.46,.14,.036,0,.5,.3,.1],[.5,.05,.02,900,.33,.018,.008],[.3,.4,.06,700,.115,.145,.024]];
 const SUN=new T.Vector3(.599,.342,.724).normalize();let D=null,Wd=0,N0=0; // same direction as in world.js
 export function setupProps(L){const b=L.btl;PR.uBt.value?.dispose();PR.uBt.value=null;if(!b)return;const n=N0=b.i.length,w=Wd=Math.max(n,b.p.length,1),h=10;D=new Float32Array(w*h*4);
   b.i.forEach((o,i)=>{D.set([o[0],o[1],o[2],o[3]],i*4);D.set([o[4],o[5],o[6],o[7]],(w+i)*4)});b.p.forEach((o,i)=>o.forEach((r,j)=>D.set(r,((3+j)*w+i)*4)));
+  for(let i=0;i<n;i++)D[(2*w+i)*4+3]=.90+.18*Math.abs(Math.sin(i*12.9898+b.i[i][3]*78.233)*43758.5453%1); // no two bottles are filled alike
+  if(b.p.length===DR.length)DR.forEach((r,i)=>{if(!r)return;const o=(5*w+i)*4,q=(6*w+i)*4;for(let k=0;k<3;k++){D[o+k]=-Math.log(r[k])/.060;D[q+k]=r[4+k]}D[o+3]=r[3]});
   const t=new T.DataTexture(D,w,h,T.RGBAFormat,T.FloatType);t.needsUpdate=true;PR.uBt.value=t}
 export function propsSun(p,nr,uv,lt,maxLit){if(!D||!lt)return;const a=new Float32Array(N0*4),A=new Float32Array(N0*2); // sun on the lower and the upper half of each bottle, 0..1
   for(let i=0;i<uv.length/2;i++){const id=Math.round(uv[i*2]);if(id<0||id>=N0)continue;{const h=lt[i*4+1]/255;A[id*2]+=Math.min(h*h*maxLit,1.3);A[id*2+1]++}const f=(nr[i*4]*SUN.x+nr[i*4+1]*SUN.y+nr[i*4+2]*SUN.z)/127;if(f<.35)continue;const h=lt[i*4+1]/255,l=h*h*maxLit,o=((3+0)*Wd+D[(Wd+id)*4]);
@@ -53,7 +58,7 @@ void main(){`+PRE+`
   float ro=sqrt(sqrt(min(pow(.05+.09*mist,4.)+va,1.))),aa=smoothstep(.0002,.0012,px),blur=.07+.10*aa+.12*mist;
   float F=.04+.96*pow(1.-nv,5.);
   vec3 col;vec3 Bs=B*mix(1.,(vC.z+.02)/(lu+.02),.72),lit=Bs*.62+Bt*(sh.x*.38)*mix(.45,1.,clamp(vC.z/max(sh.x,.05),0.,1.)); // the drink spreads the light, so most of it is the mean of the whole bottle // light inside the drink: from this side and from all around
-  float far_=clamp(vB.z*1.18,0.,1.);lit/=1.+.30*far_*dot(lit,vec3(.3,.59,.11));vec3 nb=sc>5.?mix(p5.rgb,alb,.6)*Bt*sh.x*.42*mix(.4,1.,occ):mix(alb,exp(-sg*.028),.65)*(sh.x*.62+.12)*mix(.55,1.,occ); // clear drinks: daylight from the windows behind comes through the bottles further back
+  float far_=clamp(vB.z*1.18,0.,1.);lit/=1.+.30*far_*dot(lit,vec3(.3,.59,.11));vec3 nb=sc>5.?mix(p5.rgb,alb,.75)*Bt*sh.x*.25*mix(.4,1.,occ):mix(alb,exp(-sg*.028),.65)*(sh.x*.36+.05)*mix(.55,1.,occ); // clear drinks: daylight from the windows behind comes through the bottles further back
    // in a full shelf the next bottle stands behind
   if(n.z>.7&&z>hb+.01){ // surface of the drink, seen through the neck
     float f=.02+.98*pow(1.-clamp(-d0.z,0.,1.),5.);vec3 d=refract(d0,n,.746);float dp=min((lev-hb)/max(-d.z,.1),farT(p.xy,d.xy,p0.x)),e=smoothstep(.0035,.0,wallR(z)-rl-.0004);
@@ -62,7 +67,7 @@ void main(){`+PRE+`
   }
   if(z<=hb){ // the foot: solid glass, bends hard, picks up the drink above
     vec3 d=refract(d0,n,.66);float t=farT(p.xy,d.xy,rl);vec3 e=p+d*t,ne=vec3(normalize(e.xy),0.),x=refract(d,-ne,1.5);if(dot(x,x)<.1)x=reflect(d,-ne);
-    col=behind(vP,toW(x),blur,id)*vec3(.72,.82,.78)*(d.z<-.25?.35:.75);vec3 up=exp(-sg*.02);col=mix(col,(sc>5.?alb:up*.6)*lit,.45*smoothstep(0.,hb,z));col=mix(col,nb*.6,vB.z*.5);
+    col=behind(vP,toW(x),blur,id)*vec3(.78,.80,.75)*(d.z<-.25?.35:.75);vec3 up=exp(-sg*.045);col=mix(col,(sc>5.?alb*.8:up*.6)*lit,.68*smoothstep(0.,hb,z));col=mix(col,nb*.6,vB.z*.5);
     col+=SC*sun*up*vec3(.8,.9,.85)*pow(max(dot(x,L),0.),18.)*.5;
   }else if(z<lev){ // drink
     vec3 d=refract(d0,n,.746);float R=p0.x,t=farT(p.xy,d.xy,R);vec3 e=p+d*t;float re=wallR(e.z);if(re<R-.0005){t=farT(p.xy,d.xy,max(re,rl*.96));e=p+d*t;}
@@ -78,8 +83,9 @@ void main(){`+PRE+`
       in1=smoothstep(.0,.0012,e.z-p4.x)*smoothstep(.0,.0012,p4.y-e.z)*smoothstep(.0,.04,p4.z-abs(la)); // the back of the label, lit through the paper
       vec3 go=toW(ne);float ao=max(sh.x+dot(sh.yzw,go),.03);bg=mix(bg,vec3(.80,.78,.72)*(Bt*(ao*.34*mix(.35,1.,occ)+lu*.18)+vec3(3.4,2.7,1.9)*sun*max(dot(ne,L),0.)*.30),in1);}
     if(p3.w>0.){float h=abs(p.x*d.y-p.y*d.x)/max(length(d.xy),1e-4),k=smoothstep(p3.w+.0004,p3.w-.0004,h),tt=-dot(p.xy,d.xy)/max(dot(d.xy,d.xy),1e-4);if(tt<t)bg=mix(bg,vec3(.42)*lit*exp(sg*(t-tt)*.8),k*.45);} // tube of the pump
-    vec3 tr=exp(-(sg+sc*.35)*t);float ds=1.-exp(-sc*t);
-    col=bg*tr+alb*lit*ds;
+    vec3 tr=exp(-(sg*(.35+1.*smoothstep(.62,1.,t/(2.*R)))+sc*.35)*t);float ds=1.-exp(-sc*t);
+    float bo=vC.w*mix(1.22,.50,smoothstep(.70,1.,t/(2.*R)))*mix(.78,1.08,smoothstep(hb,lev,z));
+    col=bg*tr+alb*lit*ds*bo; // the longer the way through the drink, the deeper its colour: dark in the middle and at the foot, light along the edges
     // sunlight that enters on the far side, colours itself on the way and is scattered towards the eye
     if(sun>.01){vec3 m=p+d*min(t*.45,min(.6/max(sc,1.),.03)),es;float ts=farT(m.xy,L.xy,R);es=m+L*ts;float ls=atan(es.y,es.x)-vA.w+1.5707963;ls-=6.2831853*floor(ls/6.2831853+.5);
       float free=1.-.85*smoothstep(-.004,.004,es.z-p4.x)*smoothstep(-.004,.004,p4.y-es.z)*smoothstep(-.06,.06,p4.z-abs(ls)),ct=max(dot(d,L),0.),ph=.10+.9*pow(ct,4.);
@@ -104,7 +110,7 @@ const THK=`
 void main(){`+PRE+`
   bool bk=!gl_FrontFacing;if(bk){N=-N;gx=-gx;gy=-gy;}float nv=clamp(dot(N,V),.02,1.),cv=sqrt((dot(gx,gx)+dot(gy,gy))/max(dot(dFdx(vP),dFdx(vP))+dot(dFdy(vP),dFdy(vP)),1e-10));
   float so=clamp(vU.y,0.,1.),wl=float(THICK),s=sqrt(max(1.-nv*nv,0.)),k=1.-min(wl*cv,1.),fw=clamp(fwidth(s),.004,.3),band=max(smoothstep(k-fw,k+fw,s)*step(3.,cv),so); // rays that never reach the hollow stay in the glass and light it up
-  float ro=sqrt(sqrt(min(.0000063+va,1.))),coat=wl>.0045&&wl<.0055?.38:1.,F=.04*coat+(1.-.04*coat)*pow(1.-nv,5.),F2=2.*F/(1.+F); // 5 mm = the coated panes of the cooler
+  float ro=sqrt(sqrt(min(.0000063+va,1.))),coat=wl>.0045&&wl<.0055?.26:1.,F=.04*coat+(1.-.04*coat)*pow(1.-nv,5.),F2=2.*F/(1.+F); // 5 mm = the coated panes of the cooler
   vec3 R=reflect(-V,N),en=uOn>0.?probe2(id,w1,R,ro):vec3(sh.x);en*=1.+uGl.x*smoothstep(1.2,4.5,max(en.r,en.g))*.6;if(coat<1.)en*=mix(.35,1.,smoothstep(.6,3.5,max(en.r,en.g)));
   float dm=wl>.0035&&wl<.0045?1.:0.,far=dm*smoothstep(1.5,5.,length(E));en*=1.+dm*(1.6+2.2*far)*smoothstep(.45,1.6,max(en.r,en.g)); // 4 mm = cake domes: windows and lamps draw clear lights on the curve
   vec3 d=refract(-V,N,.66),q=so>.5?refract(d,-reflect(-N,vec3(0.,1.,0.)),1.):reflect(d,N);vec3 bn=behind(vP,normalize(mix(q,-V,so*.45)),.14,id)*uC*mix(.62,.72,so);bn=mix(bn,vec3(dot(bn,vec3(.3,.59,.11)))*vec3(.94,1.,.98),.62*so);

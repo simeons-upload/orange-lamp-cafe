@@ -12,10 +12,10 @@
 //   colour*sunC*max(dot(N,sunW),0.)*s           sun on a matt surface;   specular: sunC*pi*brdf*max(dot(N,sunW),0.)*s
 import * as T from 'three';
 const v=x=>({value:x});
-export const LU={sunW:v(new T.Vector3(.599,.342,.724).normalize()),sunC:v(new T.Vector3(4.77,3.82,2.77)),sunT:v(null),sunR:v(null),sunM:v(new T.Matrix4()),sunK:v(new T.Vector4()),sunS:v(new T.Vector4(.0052,0,8,0)),dynT:v(null),airA:v(null),airG:v(null),airLo:v(new T.Vector3()),airSt:v(new T.Vector4(1,1,1,1)),frame:v(0),amb:v(1)};
+export const LU={sunW:v(new T.Vector3(.599,.342,.724).normalize()),sunC:v(new T.Vector3(4.77,3.82,2.77)),sunT:v(null),sunR:v(null),sunM:v(new T.Matrix4()),sunK:v(new T.Vector4()),sunS:v(new T.Vector4(.0052,0,8,0)),sunQ:v(new T.Vector4(5,4,1,0)),dynT:v(null),airA:v(null),airG:v(null),airLo:v(new T.Vector3()),airSt:v(new T.Vector4(1,1,1,1)),frame:v(0),amb:v(1)};
 // sunK: one texel in metres, depth range in metres, tiles across, tiles down.   sunS: tangent of the sun's radius, moving shadows on/off, samples, map width in texels
 // textureGrad, not textureLod: on Direct3D the latter becomes a gradient instruction, and then no pixel can skip the filter
-export const GLSL=`uniform vec3 sunW,sunC;uniform float amb;uniform highp sampler2DShadow sunT,dynT;uniform highp sampler2D sunR;uniform mat4 sunM;uniform vec4 sunK,sunS;uniform highp sampler3D airA,airG;uniform vec3 airLo;uniform vec4 airSt;
+export const GLSL=`uniform vec3 sunW,sunC;uniform float amb;uniform highp sampler2DShadow sunT,dynT;uniform highp sampler2D sunR;uniform mat4 sunM;uniform vec4 sunK,sunS,sunQ;uniform highp sampler3D airA,airG;uniform vec3 airLo;uniform vec4 airSt;
 // 0 where the real face looks away from the sun: thin shells with bent normals must not catch sun from behind (not for leaves)
 float sunFace(vec3 p){vec3 g=cross(dFdx(p),dFdy(p));return smoothstep(-.22,-.04,dot(g,sunW)*sign(dot(g,cameraPosition-p))*inversesqrt(max(dot(g,g),1e-20)));}
 float sunShade(vec3 p,vec3 G,vec2 fc){
@@ -26,14 +26,14 @@ float sunShade(vec3 p,vec3 G,vec2 fc){
     if(z>t.g)return 0.;
     // how far away is it? the shadow edge widens with that distance
     float b=0.,n=0.,an=6.2832*fract(52.9829189*fract(dot(fc+5.588238*frame,vec2(.06711056,.00583715))));vec2 cs=vec2(cos(an),sin(an));mat2 rot=mat2(cs,-cs.y,cs.x);
-    for(int i=0;i<5;i++){float a=float(i)*1.5708;vec2 o=i==4?vec2(0.):rot*vec2(cos(a),sin(a))*1.4;vec2 k=texelFetch(sunR,ivec2(h.xy*sunK.zw+o),0).ba,w=step(k,vec2(z-.010/sunK.y));b+=dot(k,w);n+=w.x+w.y;}
-    float d=n>0.?(z-b/n)*sunK.y:0.,r=clamp(d*sunS.x,sunK.x*1.25,1.8*sunK.x*sunS.w/sunK.z);
+    if(sunQ.x>0.)for(int i=0;i<5;i++){float a=float(i)*1.5708;vec2 o=i==4?vec2(0.):rot*vec2(cos(a),sin(a))*1.4;vec2 k=texelFetch(sunR,ivec2(h.xy*sunK.zw+o),0).ba,w=step(k,vec2(z-.010/sunK.y));b+=dot(k,w);n+=w.x+w.y;}
+    float d=n>0.?(z-b/n)*sunK.y:sunQ.x>0.?0.:min((z-t.r)*sunK.y,2.5),r=clamp(d*sunS.x,sunK.x*1.25,1.8*sunK.x*sunS.w/sunK.z);
     // lean the comparison with the surface, so flat ground never shades itself
     vec3 X=vec3(sunM[0].x,sunM[1].x,sunM[2].x),Y=vec3(sunM[0].y,sunM[1].y,sunM[2].y),Z=vec3(sunM[0].z,sunM[1].z,sunM[2].z);vec2 sc=vec2(length(X),length(Y));float iz=length(Z);
     vec2 gr=-vec2(dot(G,X)/sc.x,dot(G,Y)/sc.y)/min(dot(G,Z)/iz,-.10)*iz;float c=0.;int N=int(sunS.z);
     for(int i=0;i<N;i++){float a=float(i)*2.39996;vec2 o=rot*vec2(cos(a),sin(a))*sqrt((float(i)+.5)/sunS.z)*r;c+=textureGrad(sunT,vec3(h.xy+o*sc,z+clamp(dot(o,gr),-.15/sunK.y,.15/sunK.y)),vec2(0.),vec2(0.));}
     s=c/sunS.z;}
-  if(sunS.y>0.&&s>0.){vec2 e=1./vec2(textureSize(dynT,0));float c=0.;for(int i=0;i<4;i++)c+=textureGrad(dynT,vec3(h.xy+(vec2(i&1,i>>1)*1.6-.8)*e,z-.01/sunK.y),vec2(0.),vec2(0.));s*=c*.25;}
+  if(sunS.y>0.&&s>0.){vec2 e=1./vec2(textureSize(dynT,0));if(sunQ.y>1.){float c=0.;for(int i=0;i<4;i++)c+=textureGrad(dynT,vec3(h.xy+(vec2(i&1,i>>1)*1.6-.8)*e,z-.01/sunK.y),vec2(0.),vec2(0.));s*=c*.25;}else s*=textureGrad(dynT,vec3(h.xy,z-.01/sunK.y),vec2(0.),vec2(0.));}
   return s*smoothstep(-.12,.06,dot(G,sunW));}
 vec3 airLight(vec3 p,vec3 n){vec3 c=((vec3(p.x,-p.z,p.y)-airLo)/airSt.xyz+.5)/vec3(textureSize(airA,0));vec3 a=textureLod(airA,c,0.).rgb,g=(textureLod(airG,c,0.).rgb*255.-128.)*(1.5/127.);return a*a*airSt.w*amb*max(1.+dot(g,n),.05);}
 `;
@@ -77,9 +77,9 @@ export function createLight(R,W,L,tex,{quality=2}={}){
     addCaster(o){cast.add(o)},removeCaster(o){cast.delete(o)},
     update(scene){ // casters are drawn from the scene itself through layer 3, so skins, morphs and instances work unchanged
       let n=0;for(const o of cast)if(o.visible)o.traverseVisible(m=>{if(m.isMesh){m.layers.enable(3);n++}});if(!n){LU.sunS.value.y=0;return}
-      const dw=level>2?4096:2048;if(dyn&&dyn.width!==dw){dyn.dispose();dyn=null}if(!dyn)dyn=target(dw,Math.round(dw*NY/NX));LU.dynT.value=dyn.depthTexture;
+      const dw=level>2?4096:level>1?2048:1024;if(dyn&&dyn.width!==dw){dyn.dispose();dyn=null}if(!dyn)dyn=target(dw,Math.round(dw*NY/NX));LU.dynT.value=dyn.depthTexture;
       const a=R.autoClear,t=R.getRenderTarget(),ov=scene.overrideMaterial,bg=scene.background;scene.overrideMaterial=black;scene.background=null;cam.layers.set(3);R.autoClear=true;R.setRenderTarget(dyn);R.render(scene,cam);scene.overrideMaterial=ov;scene.background=bg;R.setRenderTarget(t);R.autoClear=a;LU.sunS.value.y=1},
-    setQuality(q){level=q;LU.sunS.value.z=[4,8,14,24][q]??14;draw(q>2?sizeOf(3):sizeOf(Math.min(quality,2)));ultra(q>2)},
+    setQuality(q){level=q;LU.sunS.value.z=[4,8,14,24][q]??14;LU.sunQ.value.set(q>0?5:0,q>1?4:1,q>1?1:0,0);draw(q>2?sizeOf(3):sizeOf(Math.min(quality,2)));ultra(q>2)},
     get ultra(){return ul?.on?'on':ul?'loading':'off'},
     at(x,y,z){if(!cpu)return[.6,.58,.55];const{n,lo,st,m,d}=cpu,c=[x,-z,y].map((p,i)=>Math.max(0,Math.min(n[i]-1,Math.round((p-lo[i])/st[i])))),o=(c[2]*n[1]*n[0]+c[1]*n[0]+c[0])*4;return[0,1,2].map(i=>(d[o+i]/255)**2*m)},
     dress(m,{bounce=1}={}){if(m.userData.lit)return m;m.userData.lit=1;const old=m.onBeforeCompile,key=m.customProgramCacheKey.bind(m);m.onBeforeCompile=(s,r)=>{old.call(m,s,r);Object.assign(s.uniforms,LU,{uBounce:v(bounce)});

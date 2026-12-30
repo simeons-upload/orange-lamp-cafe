@@ -115,3 +115,4 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 - Poly Haven (polyhaven.com), CC0: bark_willow_02 (bark), snowy_forest_path_02 (the park behind the windows).
 - Changed on models that are credited already (CC-BY asks us to say so): the print on "Folded Newspaper", the toaster, the wall clock and the cardboard boxes was replaced or cleaned.
 - Winter oaks, bushes and two magazine covers: made for this project.
+- Poly Haven (polyhaven.com), CC0: fern_02 (the fern beside the sofa).

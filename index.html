@@ -50,6 +50,9 @@ kbd{font:700 14px Figtree,sans-serif;background:var(--cream);color:var(--green);
 #goal{position:absolute;left:max(18px,env(safe-area-inset-left));top:18px;max-width:min(330px,62vw);background:var(--pink);color:#3a1712;padding:12px 16px;border-radius:14px;font-weight:700;line-height:1.35}
 #tools{position:absolute;right:18px;top:18px;display:flex;gap:8px;pointer-events:auto}
 #tools button{background:var(--green);min-width:44px;min-height:44px;border-radius:999px;padding:0 16px;font-weight:700;font-size:15px}
+#photo{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:4;display:flex;gap:8px 16px;align-items:center;background:rgb(255 243 228/.88);color:#0b2a22;font-weight:700;font-size:15px;padding:8px 8px 8px 16px;border-radius:999px;white-space:nowrap}
+#photo[hidden]{display:none}#photo kbd{background:var(--green);color:var(--cream)}#photo button{min-height:44px;padding:0 20px;border-radius:999px;font-weight:700;background:var(--green);color:var(--cream)}#photo #phx{background:none;color:#0b2a22;padding:0 14px}
+.touch #photo{padding-left:8px;left:auto;right:max(12px,env(safe-area-inset-right));transform:none}.photo #hud>*{visibility:hidden}.photo.touch #stick{visibility:visible}
 #menu{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgb(10 30 25/.55);z-index:6;padding:16px}
 #menu.on{display:flex}
 #card{background:var(--cream);color:#2b1a14;border-radius:22px;width:min(420px,100%);overflow:hidden}
@@ -86,9 +89,10 @@ body:not(.touch) .mob{display:none}
 <div id="start" aria-hidden="true"><picture><source media="(max-aspect-ratio:1/1)" srcset="start/dawn_p.webp"><img src="start/dawn.webp" alt=""></picture><div id="ray"><div id="rayin"><picture><source media="(max-aspect-ratio:1/1)" srcset="start/day_p.webp"><img src="start/day.webp" alt=""></picture></div></div></div>
 <div id="hud">
   <div id="goal" role="status"></div>
-  <div id="tools"><button id="gfxb">Graphics</button><button id="snd">Sound on</button><button id="full" class="desk">Full screen</button></div>
+  <div id="tools"><button id="gfxb">Graphics</button><button id="phb">Photo</button><button id="snd">Sound on</button><button id="full" class="desk">Full screen</button></div>
   <div id="dot"></div><button id="act"></button><div id="stick"><i></i></div>
 </div>
+<div id="photo" hidden><span class="desk"><kbd>W A S D</kbd>move</span><span class="desk"><kbd>Drag</kbd>look</span><span class="desk"><kbd>R</kbd><kbd>C</kbd>up, down</span><span class="desk"><kbd>Scroll</kbd>zoom</span><button id="phs">Save picture</button><button id="phx">Close</button></div>
 <div id="menu"><div id="card" role="dialog" aria-label="Order a drink"><h2>Order here</h2></div></div>
 <div id="gfx" role="dialog" aria-modal="true" aria-labelledby="gfxh"><div><h2 id="gfxh">Graphics</h2><div id="gfxl" role="radiogroup" aria-labelledby="gfxh"></div><p id="gfxs"></p><button id="gfxd">Done</button></div></div>
 <div id="intro">

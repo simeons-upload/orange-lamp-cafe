@@ -7,12 +7,12 @@ import * as T from 'three';
 // k kind  t pictures  c 1: own colour, 0: one colour with tone, -1: keep the old picture  w metres per tile  h depth in metres (relief that is walked through by the ray)  b bump  o hollows darker  r roughness offset, or the roughness itself when tone
 // The mean colour of the normal picture is measured when Ultra is switched on and the new one is scaled to it, so colours are decided in blender/mats.py and web/tex alone.
 // ch paint chips  f cloth rim  v variance of the slopes (becomes roughness far away)
-const FAB={k:4,c:0},WD={k:3,c:1,h:0},PL={k:2,t:'plaster',c:-1,w:1.6,b:1.5,o:0,r:.10,v:.002},PT={k:7,t:'paint',c:-2,w:.30,b:.5,o:0,r:0,v:.001,ch:.25},CH={...PT,w:.30,b:.38,ch:.5,x:1},ST={k:6,t:'steel',c:-3,w:.22,b:.26,o:0,r:0,v:.002},LF={k:13,t:'leather',c:-2,w:.10,b:1.3,o:.6,r:0,v:.004};
+const FAB={k:4,c:0},WD={k:3,c:1,h:0},PL={k:2,t:'plaster',c:-1,w:1.6,b:1.5,o:0,r:.10,v:.002},PT={k:7,t:'paint',c:-2,w:.30,b:.5,o:0,r:0,v:.001,ch:.25},CH={...PT,w:.30,b:.38,ch:.5,x:1},TP={...PT,w:.35,b:.04,ch:.07},MT={...PT,b:.12,ch:.03},ST={k:6,t:'steel',c:-3,w:.22,b:.26,o:0,r:0,v:.002},LF={k:13,t:'leather',c:-2,w:.10,b:1.3,o:.6,r:0,v:.004};
 const KIND0={floor:{k:1,t:'floor',c:1,w:2.8,b:1.5,o:.5,r:0,v:.002},
   table:{...WD,t:'table',w:.9,b:.8,o:.10,r:.012,v:.002},tedge:{...WD,t:'table',w:.9,b:.8,o:.10,r:.012,v:.002},oak:{...WD,t:'oak',w:1.4,b:.8,o:.12,r:.006,v:.004},
   leather:{k:5,t:'leather',c:1,w:.55,h:.0007,n:8,b:1.15,o:.55,r:0,v:.010},topw:{k:8,t:'stone',c:1,w:.55,b:1,o:0,r:-.01,v:.0005},
-  steel:ST,steelb:ST,traym:ST,pink:PL,peach:PL,green:PL,soffit:PL,rib:CH,black:PT,blackmat:PT,frame:PT,pinktop:PT,greentop:PT,machine:PT,
-  ring:{...FAB,t:'felt',w:.40,h:.0009,n:6,b:1.1,o:.35,r:.93,f:.35,v:.01},rug:{...FAB,t:'rug',w:.272,h:.0085,n:26,b:.62,o:.55,r:.95,f:.30,v:.10},
+  steel:ST,steelb:ST,traym:ST,pink:PL,peach:PL,green:{...PL,b:.45},soffit:PL,rib:CH,black:MT,blackmat:MT,frame:MT,pinktop:TP,greentop:TP,machine:MT,
+  ring:{...FAB,t:'felt',w:.40,h:.0009,n:6,b:1.1,o:.35,r:.93,f:.35,v:.01},rug:{...FAB,t:'rug',w:.272,h:.0085,b:1.,o:.6,r:.95,f:.18,v:.10},
   velvet:{...FAB,t:'velvet',w:.40,b:1,o:.25,r:.86,f:.35,v:.02},terracotta:{k:11,t:'terra',c:2,w:.40,b:1.2,o:.35,r:0,v:.004},
   leafg:LF,leafo:LF,leafo2:LF,petal:LF,petal2:LF,atlasf:{k:12,h:.0011}};
 // names used by the new furniture (lab/furn); a dense twin is called <name>~u and gets the same
@@ -20,6 +20,13 @@ const AS={rugp:'rug',leatherc:'leather',leathers:'leather',velvetb:'velvet',cush
 // ---------------------------------------------------------------- shader hooks: [text in world.js, what comes instead]. $ is the old text
 const DECL=`uniform sampler2D tXC,tXD,tXN;uniform vec4 uXP[3];uniform vec3 uXM;
 float xLod(vec2 dx,vec2 dy,sampler2D t){vec2 s=vec2(textureSize(t,0));dx*=s;dy*=s;return max(.25*log2(max(dot(dx,dx)*dot(dy,dy),1e-12)),0.);}
+#if XK==6
+#define XTM .5
+#define XST 1.6
+#define XFI .16
+#define XFR .10
+float xvn(vec2 p){vec2 i=floor(p),f=p-i;f*=f*(3.-2.*f);vec4 h=fract(sin(mod(vec4(i.x,i.x+1.,i.x,i.x+1.),289.)*12.9898+mod(vec4(i.y,i.y,i.y+1.,i.y+1.),289.)*78.233)*43758.5453);return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y);}
+#endif
 void main(){`;
 const SURF=`
   vec3 s=vec3(.50196,.50196,1.);float xh=.5,xao=1.,xva=0.,xl=0.;vec2 xb=vec2(0.),xd=vec2(.5),xp=vec2(um.x,-um.y)/XS,xdx=dFdx(xp),xdy=dFdy(xp);xl=xLod(xdx,xdy,tXD);
@@ -38,6 +45,9 @@ const SURF=`
   c=vec4(textureGrad(tXC,xp,xdx,xdy).rgb*uXM,1.);s.b=(xd.r+XR)/uP.x;
 #elif XC==0
   c=vec4(uXM*2.*xd.r,1.);s.b=XR+(.6-xh)*.05;
+#if XK==9
+  {vec3 hc=textureLod(tC,vec2(xp.x,-xp.y),max(xl,1.)).rgb;const vec3 k=vec3(.3,.59,.11);c.rgb=hc*(dot(c.rgb,k)/max(dot(hc,k),1e-3));} // each strand keeps the hue it has in the picture of the other levels
+#endif
 #elif XC==-1
   s.b=xd.r+XR;
 #elif XC==-3
@@ -76,6 +86,12 @@ const HOOKS=[['void main(){',DECL],['vec4 c=texture2D(tC,u);',`
 #endif
   al=mix(al,vec3(.27,.155,.075)*(.8+.5*mi.b),cq*.5);ro+=cq*.25;} // chips show the wood
   {float ft=smoothstep(.22,.02,vP.y)*smoothstep(.42,.75,ma.a);ro+=ft*.18;al=mix(al,al*1.25+.012,ft*.6);} // shoes brush along the foot of it
+#elif XK==6
+  { // sheet metal in use: longer brush strokes between the fine ones, and a film that was wiped and dulls it in patches. All of it is zero on average, so colour and gloss of the metal stay
+    bool fla=abs(G.y)>.7;vec3 hd=fla?vec3(1.,0.,0.):normalize(vec3(-G.z,0.,G.x));vec2 q=vec2(dot(vP,hd),fla?vP.z:vP.y);
+    float st=texture2D(tXD,q.yx/vec2(1.1,1.9)).g+texture2D(tXD,q.yx/vec2(2.7,5.3)+.37).g-2.*XTM;
+    vec2 w=q+(vec2(xvn(q*2.3+9.),xvn(q*2.7+4.))-.5)*.5;float fi=(xvn(w*vec2(2.2,3.4))-.5)*.9+(xvn(w*vec2(6.,9.)+3.)-.5)*.5+(xvn(q*vec2(9.,55.)+7.)-.5)*.35;
+    float fw=smoothstep(14.,4.,cv);al*=1.+(st*XST-fi*XFI)*fw;ro+=(fi*XFR-st*.12)*fw;}
 #elif XK==9
   al*=mix(.88,1.12,texture2D(tM,vP.xz*.9).a); // a rug is walked on: the pile lies this way and that
 #endif

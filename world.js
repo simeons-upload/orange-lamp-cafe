@@ -10,14 +10,17 @@
 import * as T from 'three';
 import {MeshoptDecoder as D} from './lib/meshopt_decoder.module.js';
 import {LU,GLSL as SUNG} from './light.js'; // sun with shadows, light in the air
-import {SR,SSR_GLSL,detail} from './reflect.js';
+import {SR,SSR_GLSL,RT_GLSL,detail} from './reflect.js';
 import {PR,setupProps,propsSun,propsVS,propsFS} from './props.js';
 const PI=Math.PI,sun=new T.Vector3(.599,.342,.724).normalize(); // direction to the sun: same as in the bake
 // Reflection probes in plan metres: position, box min, box max, zone. Level.json may bring its own list as L.probes.
-const PROBES=[[[.4,1.3,1.5],[-6.2,-2.4,0],[4.6,8.4,4],0],[[3.4,6.3,1.6],[-3.5,-.5,0],[5.8,12.4,4],0],[[-6,-.4,1.4],[-9.95,-2.85,0],[1.6,4.2,4],0],[[-3.6,5.2,1.5],[-6.3,-2.6,0],[4.6,10.2,4],0],[[.1,8,1.6],[-5.4,-1,0],[5.8,10.4,4],0],[[-.5,5.0,1.45],[-6.3,-2.6,0],[5.8,10.2,4],0],[[-13.2,.4,1.5],[-16.6,-2.3,0],[-10,4.4,4],1]];
+const PROBES=[[[.4,1.3,1.5],[-6.2,-2.4,0],[4.6,8.4,4],0],[[3.4,6.3,1.6],[-3.5,-.5,0],[5.8,12.4,4],0],[[-6,-.4,1.4],[-9.95,-2.85,0],[1.6,4.2,4],0],[[-3.6,5.2,1.5],[-6.3,-2.6,0],[4.6,10.2,4],0],[[.1,8,1.6],[-5.4,-1,0],[5.8,10.4,4],0],[[-.5,5.0,1.45],[-6.3,-2.6,0],[5.8,10.2,4],0],[[-3.2,7.5,1.3],[-6.0,-2.6,0],[4.6,9.0,4],0,1],[[-3.1,7.3,2.4],[-6.0,-2.6,0],[4.6,9.0,4],0,1],[[-13.2,.4,1.5],[-16.6,-2.3,0],[-10,4.4,4],1]];
 const NP=PROBES.length,MIPS=7,PSZ=512,V3=(n,f)=>Array.from({length:n},(_,i)=>f(i)),v3=a=>new T.Vector3(a[0],a[2],-a[1]);
-export const U={reflMap:{value:null},reflMat:{value:new T.Matrix4()},reflOn:{value:0},sunV:{value:new T.Vector3()},texel:{value:new T.Vector2()},polish:{value:.32},floorF:{value:.14},frame:{value:0},uGl:{value:new T.Vector4(1.1,.62,1.7,.13)},...LU,sunW:{value:sun},
-  uPr:{value:null},uPp:{value:V3(NP,()=>new T.Vector3())},uPa:{value:V3(NP,()=>new T.Vector3())},uPb:{value:V3(NP,()=>new T.Vector3())},uPs:{value:V3(NP,()=>new T.Vector4(.6,0,0,0))},uOn:{value:0},uFl:{value:new T.Vector4(.09,.7,3.8,.03)},uLa:{value:new T.Vector4(.35,1.,.15,1.1)},uLb:{value:new T.Vector4(.24,1.4,36.,.10)},uSt:{value:new T.Vector4(.66,.84,.10,.05)},dbg:{value:0},...PR,...SR};
+// how bright the outside looks: P park and sky picture, the shader's second set for things. U.uOv = 1 for probes and mirror, 0 for the eye (set per mesh, just before it is drawn)
+const OV={P:.23,T:.58,probe:false},STREET=/^(snowp|road|atlassm?|barkt)$/,eye=c=>OV.probe||c.layers.mask===2?1:0;
+const SL={"furn":1.0,"arch":0.80,"prop":0.72,"all":1.0}; // level of brushed steel: all, and by group: furn = hood, doors, trolley; arch = wall sheet; prop = fridge, handles (stage4/steelvals.py)
+export const U={uOv:{value:1},reflMap:{value:null},reflMat:{value:new T.Matrix4()},reflOn:{value:0},sunV:{value:new T.Vector3()},texel:{value:new T.Vector2()},polish:{value:.32},floorF:{value:.14},frame:{value:0},uGl:{value:new T.Vector4(1.1,.62,1.7,.13)},...LU,sunW:{value:sun},
+  uPr:{value:null},uPp:{value:V3(NP,()=>new T.Vector3())},uPa:{value:V3(NP,()=>new T.Vector3())},uPb:{value:V3(NP,()=>new T.Vector3())},uPs:{value:V3(NP,()=>new T.Vector4(.6,0,0,0))},uOn:{value:0},uFl:{value:new T.Vector4(.09,.7,3.8,.03)},uLa:{value:new T.Vector4(.35,1.,.15,1.1)},uLb:{value:new T.Vector4(.24,1.4,36.,.10)},uSt:{value:new T.Vector4(.45,1.35,.05,.03)},uSu:{value:new T.Vector4(.05,.15,.8,.6)},uSg:{value:new T.Vector4(.6,.2,.7,.6)},uFw:{value:new T.Vector4(.28,.76,.54,.18)},dbg:{value:0},...PR,...SR};
 const LO=typeof matchMedia==='function'&&matchMedia('(pointer:coarse)').matches,half=i=>{const c=document.createElement('canvas');c.width=i.width>>1;c.height=i.height>>1;c.getContext('2d').drawImage(i,0,0,c.width,c.height);return c}; // phones and tablets: 2048 pictures at half size
 const DEF={gt:1,gr:1,micro:.25,mt:.12,print:0,scuff:.12,wear:0,sheen:0,coat:0,brush:0,leaf:0,shade:0,liq:0,k:1};
 // ---------------------------------------------------------------- surface data -> texture with its own mip levels; bumps that shrink below a pixel become roughness
@@ -40,7 +43,7 @@ const dkey=d=>d.d?d.d+'_d':d.n?d.n+'+'+(d.r||''):null;
 const parkT=(p,q)=>q>1?p.t:p.lo; // the park behind the windows: 8192 pixels from High on, 4096 below
 export async function load(progress,quality=2){
   const L=await(await fetch('level.json')).json(),names=new Set(L.park?['sky',parkT(L.park,quality)]:['sky']),data=new Map([['detail',()=>surf(['detail'],4)]]);
-  for(const c of L.chunks){const d=L.mats[c.m];if(d.b&&!data.has(d.b))data.set(d.b,()=>surf([d.b],4));if(d.t)names.add(d.t);if(d.g&&!data.has(d.g))data.set(d.g,()=>surf([d.g],4));const k=dkey(d);if(k&&!data.has(k))data.set(k,()=>d.d?surf([k],3):surf([d.n,d.r].filter(Boolean),0))}
+  for(const c of L.chunks){const d=L.mats[c.m];if(d.b&&!data.has(d.b))data.set(d.b,()=>surf([d.b],4));if(d.t)names.add(d.t);if(d.worn)names.add('worn');if(d.g&&!data.has(d.g))data.set(d.g,()=>surf([d.g],4));const k=dkey(d);if(k&&!data.has(k))data.set(k,()=>d.d?surf([k],3):surf([d.n,d.r].filter(Boolean),0))}
   for(const k in L.lm){names.add('lm_'+k);names.add('ld_'+k)}if(L.vol)names.add('vol');if(L.contact)names.add('contact');
   if(L.wear)names.add('wear');
   let done=0;const total=names.size+data.size+4,tick=n=>progress((done+=n)/total),tex={};
@@ -94,11 +97,23 @@ const FS=propsFS(OCT+'uniform float frame;\n'+SUNG+`varying vec3 vP,vN;varying v
 uniform sampler2D tWr;uniform vec4 uWq;
 #endif
 uniform sampler2D tC,tD,tM,tG;uniform vec2 uG;uniform vec3 uC,uE;uniform vec4 uP,uD,uF,uTr;uniform vec2 uU;uniform vec3 uK;uniform vec4 uGl;
-uniform highp sampler2DArray uPr;uniform vec3 uPp[${NP}],uPa[${NP}],uPb[${NP}];uniform vec4 uPs[${NP}];uniform ivec2 uZ;uniform float uOn;uniform vec4 uLa,uLb,uFl,uSt;
+uniform highp sampler2DArray uPr;uniform vec3 uPp[${NP}],uPa[${NP}],uPb[${NP}];uniform vec4 uPs[${NP}];uniform ivec2 uZ;uniform float uOn;uniform vec4 uLa,uLb,uFl,uSt,uSu,uFw,uSg;uniform float uSl;
+#ifndef BR
+#define BR (uTr.w>0.)
+#endif
+
 #ifdef LM
 uniform sampler2D tL,tLd;uniform float uL;varying vec2 vL;
+#ifdef TOPS
+uniform sampler2D tCt;uniform vec4 uCq;
+#endif
 #elif defined(VL)
 uniform float uL;varying vec3 vL,vD;
+#elif defined(OUTSIDE)
+uniform float uOv;
+#endif
+#ifdef WORN
+uniform sampler2D tWn;uniform vec4 uWn;
 #endif
 #ifdef SHAPE
 uniform sampler2D tS;uniform vec4 uS;uniform vec3 uTh;
@@ -108,6 +123,8 @@ uniform sampler2D reflMap;uniform float reflOn,polish,floorF;uniform sampler2D t
 #endif
 #ifdef SSR
 `+SSR_GLSL+`#endif
+#ifdef RT_REFL
+`+RT_GLSL+`#endif
 // box-projected reflection: the ray is followed to the wall of the probe's room, so reflections sit where they belong
 vec3 probe(int i,vec3 R,float r){vec3 p=clamp(vP,uPa[i]+.01,uPb[i]-.01),q=1./(R+vec3(equal(R,vec3(0.)))*1e-5),m=max((uPb[i]-p)*q,(uPa[i]-p)*q);float t=min(m.x,min(m.y,m.z));vec3 d=p+R*t-uPp[i];
   r*=mix(1.,clamp(t/length(d),.4,1.),1.-r);float l=min(r*(1.2-.2*r)*6.,6.),s=exp2(9.-l);return textureLod(uPr,vec3((oct(d)*(s-1.)+.5)/s,float(i)),l).rgb;}
@@ -140,33 +157,57 @@ void main(){
   {float rg=smoothstep(.54,.80,oc)*(.35+1.1*ma.a);al*=mix(1.-uS.z,1.,smoothstep(.02,.5,oc));al=mix(al,al*1.45+.008,clamp(rg*uS.y,0.,1.));al=mix(al,uTh*(.75+.5*mi.b),thr);}
 #endif
  float ro=s.b*uP.x+(mi.b-.35)*uP.w+(mi.a-.5)*uG.y,me=uP.y;
-  float cv=sqrt((dot(gx,gx)+dot(gy,gy))/max(dot(px,px)+dot(py,py),1e-9)); // curvature: bevelled edges are worn
-  if(uTr.w>0.){float fl=(1.-smoothstep(4.,14.,cv))*smoothstep(.6,.25,abs(G.y));if(fl>0.){vec3 hd=normalize(vec3(-G.z,0.,G.x));float h=dot(vP,hd),n1=vn(vec2(h*6.,vP.y*1.5)),n3=vn(vec2(h*2.1+3.7,vP.y*1.2+1.3)),k=n1*.32+vn(vec2(h*31.+7.,vP.y*1.1))*.05+n3*.63;
+#ifdef WORN
+  {vec2 wp=uWn.x<1.5?vP.xz/2.4:vU*uTr.y*.90+.31;float up=uWn.x<1.5?smoothstep(.6,.9,G.y):1.;vec3 wr=texture2D(tWn,wp).rbg*uWn.yzw*up;
+   al=mix(al,mix(al,vec3(dot(al,vec3(.3,.59,.11))),uWn.x<1.5?.18:.0)*1.55+vec3(.020,.014,.008)*(uWn.x<1.5?1.:.2),wr.r);al*=1.-wr.g;al*=1.-wr.b;ro+=wr.r*.16-wr.g*.10+wr.b*.10;}
+#endif
+  float cv=sqrt((dot(gx,gx)+dot(gy,gy))/max(dot(px,px)+dot(py,py),1e-9)),tb=BR?smoothstep(14.,30.,cv)*smoothstep(400.,200.,cv):0.; // curvature: bevelled edges are worn; tb = tube or post
+  if(tb>0.){/*tube*/ro=mix(ro,.20,tb);al=mix(al,vec3(.62,.60,.58),tb);me=mix(me,1.,tb);}
+  if(BR){float fl=(1.-smoothstep(4.,14.,cv))*smoothstep(.86,.62,abs(G.y));if(fl>0.){vec3 hd=normalize(vec3(-G.z,0.,G.x));float h=dot(vP,hd),
+#ifdef HQ
+    n1=vn(vec2(h*7.,vP.y*uSg.y)),n3=vn(vec2(h*2.1*uSg.z+3.7,vP.y*uSg.y+1.3)),k=n1*.30+n3*.70;
+#else /*lowcost*/
+    n3=vn(vec2(h*2.6*uSg.z+3.7,vP.y*uSg.y+1.3)),n1=n3,k=n3;
+#endif
+
     al*=mix(1.,mix(uSt.x,uSt.y,smoothstep(.15,.85,k)),fl);ro+=(k-.5)*uSt.z*fl;N=normalize(N+hd*((n1-.5)*.6+(n3-.5))*uSt.w*fl);}}
   float we=uF.y*smoothstep(70.,190.,cv)*smoothstep(.0035,.0006,length(px)+length(py))*(.35+.9*ma.a+.3*mi.b);
   al=mix(al,min(vec3(.36,.325,.28),al*1.7+.02),min(sc*.75,1.)*(1.-me));al=mix(al,al*1.7+.035,clamp(we,0.,1.));
   ro=clamp(ro+pr*.30+sc*.35+we*.15,.045,1.);
 #ifdef FLOOR
   // satin sealed concrete: trowel clouds of 1-2 m decide how glossy it is and shade the colour a little
+  
+#ifdef HQ
+  #define FWA .23,uFw.z
+  #define FWB .93+uFw.w-2.*uFw.w*cl
+  float cl=smoothstep(uFw.x,uFw.y,vn(vP.xz*1.7)*.55+vn(vP.zx*4.3+9.)*.35+texture2D(tM,vP.zx*.083+.31).b*.45);
+#else
+  #define FWA .24,.46
+  #define FWB mix(.93,.76,cl)
   float cl=smoothstep(.12,.62,texture2D(tM,vP.xz*.21).a*.6+texture2D(tM,vP.zx*.083+.31).a*.55);
-  ro=clamp((mix(.24,.46,cl)+uFl.w)*(polish/.32)+(s.b*uP.x-.5)*.16+sc*.09,.12,1.);al*=mix(.93,.76,cl);
+#endif
+
+  ro=clamp((mix(FWA,cl)+uFl.w)*(polish/.32)+(s.b*uP.x-.5)*.16+sc*.09,.12,1.);al*=FWB;
   if(uWq.z>0.){vec2 wr=texture2D(tWr,(vec2(vP.x,-vP.z)-uWq.xy)/uWq.zw).rg-.50196;al*=1.+wr.x*2.;ro=clamp(ro+wr.y,.12,1.);}
 #endif
   // bumps and curves smaller than a pixel become roughness, so highlights never sparkle
-  float va=min(.35*(dot(gx,gx)+dot(gy,gy)),.2),a=sqrt(min(ro*ro*ro*ro+va,1.));ro=sqrt(a);
+  float va=min(min(.35*(dot(gx,gx)+dot(gy,gy)),.2)*(1.-.92*tb),.2),a=sqrt(min(ro*ro*ro*ro+va,1.));ro=sqrt(a);
   // reflection probes: the two that matter most here, faded so that a change of pair is never visible
   vec3 w=vec3(1e-4,0.,0.);ivec2 id=uZ.xx;for(int i=uZ.x;i<uZ.y;i++){vec3 d=(vP-uPp[i])*vec3(1.,.5,1.);float k=1./(dot(d,d)+.6);if(k>w.x){w=vec3(k,w.xy);id=ivec2(i,id.x);}else if(k>w.y){w=vec3(w.x,k,w.y);id.y=i;}else if(k>w.z)w.z=k;}
   float w0=w.x-w.z+1e-5,w1=max(w.y-w.z,0.);w1/=w0+w1;w0=1.-w1;vec4 sh=uPs[id.x]*w0+uPs[id.y]*w1;
   // baked light
 #ifdef LM
-  vec3 B=texture2D(tL,vL).rgb*uL*amb,gd=(texture2D(tLd,vL).rgb*255.-128.)/127.;gd*=abs(gd)*4.;
+  vec3 B=texture2D(tL,vL).rgb*uL*amb,gd=vec3(0.);if(sunQ.z>0.){gd=(texture2D(tLd,vL).rgb*255.-128.)/127.;gd*=abs(gd)*4.;}
 #ifdef FLOOR
-  if(uCq.z>0.)B*=texture2D(tCt,(vec2(vP.x,-vP.z)-uCq.xy)/uCq.zw).r; // dark line under everything that stands here
+  if(uCq.z>0.)B*=texture2D(tCt,(vec2(vP.x,-vP.z)-uCq.xy)/uCq.zw*vec2(1.,.5)).r; // dark line under everything that stands here
+#endif
+#ifdef TOPS
+  if(G.y>.95&&vP.y>.4&&vP.y<1.3){vec2 cq=((vec2(vP.x,-vP.z)-uCq.xy)/uCq.zw+vec2(0.,1.))*vec2(1.,.5);B*=textureLod(tCt,cq,clamp(log2(length(E)*.1),0.,5.)).r;}
 #endif
 #elif defined(VL)
   vec3 B=vL*uL*amb,gd=vD;
 #elif defined(OUTSIDE)
-  vec3 B=vec3(.70,.75,.86)+vec3(1.15,.96,.76)*max(dot(N,sunW),0.)/.342,gd=vec3(0.);
+  float sn=max(dot(N,sunW),0.)/.342;vec3 B=mix(vec3(.27,.30,.355)+vec3(.60,.515,.42)*sn,vec3(.70,.75,.86)+vec3(1.15,.96,.76)*sn,uOv),gd=vec3(0.);
 #else
   vec3 B=airLight(vP,G),gd=vec3(0.);
 #endif
@@ -176,7 +217,7 @@ void main(){
 #endif
   float lu=dot(B,vec3(.3,.59,.11)),am=max(sh.x+dot(sh.yzw,G),.05),sm=0.;
 #ifndef OUTSIDE
-  sm=sunFace(vP);if(sm>0.)sm*=sunShade(vP,G,gl_FragCoord.xy); // the sun, straight from the window
+  sm=max(dot(N,sunW),dot(G,sunW))>0.?sunFace(vP):0.;if(sm>0.)sm*=sunShade(vP,G,gl_FragCoord.xy); // the sun, straight from the window
 #endif
 #ifndef OUTSIDE
   if(!bk)B*=clamp(1.+dot(gd,N-G),.2,2.4); // bumps lean towards or away from where the baked light comes from
@@ -189,26 +230,50 @@ void main(){
   vec3 col=vec3(0.);
 #ifndef GLASS
   // leaves: light that falls on one side shows, yellower, on the other
-  if(uTr.x>0.){vec3 th=al*vec3(1.35,1.45,.45)*uTr.x;float bl=max(sh.x-dot(sh.yzw,N),0.)/am;df=bk?mix(df,th,.65):df;col+=B*th*(bk?0.:.30*bl);col+=th*sunC*.55*max(dot(-N,sunW),0.)*sunShade(vP,-G,gl_FragCoord.xy);}
+  if(uTr.x>0.){float hi=max(al.x,max(al.y,al.z)),gs=smoothstep(.14,.34,(hi-min(al.x,min(al.y,al.z)))/max(hi,.001));vec3 th=al*vec3(1.35,1.45,.45)*uTr.x*gs;float bl=max(sh.x-dot(sh.yzw,N),0.)/am;df=bk?mix(df,th,.65):df;col+=B*th*(bk?0.:.30*bl);col+=th*sunC*.55*max(dot(-N,sunW),0.)*sunShade(vP,-G,gl_FragCoord.xy);}
   if(uTr.z>0.){ // bottle: clear glass skin, coloured drink inside; thin at the rim, deep in the middle
     vec3 Rf=refract(-V,N,.74),bg=probe(id.x,Rf,.22);float th=dot(N,V);vec3 tint=pow(max(uC,vec3(.004)),vec3(.6+1.*th));df=uC*uC*.25;vec3 gl=bg*tint*(.55+.45*min(lu/am,1.4));col+=mix(gl,vec3(lu*.5)+bg*.35,smoothstep(.10,.0,th)*.25)*uTr.z;}
 #endif
   // specular occlusion: light in the bake against light in the room
   float o=clamp(lu/am,0.,1.),so=clamp(pow(nv+o,exp2(-16.*a-1.))-1.+o,0.,1.);so=mix(1.,so,uOn);
-  vec3 N2=N,R;if(uTr.w>0.){vec3 t=normalize(cross(Bn,V)),an=normalize(cross(t,Bn));N2=normalize(mix(N,an,uTr.w*.55));} // brushed metal stretches reflections across the grain
+  vec3 N2=N,R;if(BR){vec3 t=normalize(cross(Bn,V)),an=normalize(cross(t,Bn));N2=normalize(mix(N,an,uTr.w*.55));} // brushed metal stretches reflections across the grain
   R=reflect(-V,N2);R=normalize(mix(R,N2,a*a*.6));float hz=clamp(1.+1.3*dot(R,G),0.,1.);hz*=hz;
   vec4 e4=ro*vec4(-1.,-.0275,-.572,.022)+vec4(1.,.0425,1.04,-.04);vec2 ab=vec2(-1.04,1.04)*(min(e4.x*e4.x,exp2(-9.28*nv))*e4.x+e4.y)+e4.zw;vec3 Fr=F0*ab.x+ab.y;
   vec3 en=vec3(sh.x);if(uOn>0.){en=probe2(id,w1,R,ro);
 #ifdef HQ
-    if(uTr.w>0.){vec3 q=Tn*.16*uTr.w,r1=reflect(-V,normalize(N2+q)),r2=reflect(-V,normalize(N2-q));en=en*.4+.3*(probe2(id,w1,r1,ro)+probe2(id,w1,r2,ro));} // brushed metal: light is drawn out into streaks across the grain
+    if(BR){vec3 up=abs(G.y)<.9?normalize(cross(cross(G,vec3(0.,1.,0.)),G)):Tn,q=up*uSu.w*uTr.w;float rs=ro*.8;en=en*.28+.24*(probe2(id,w1,reflect(-V,normalize(N2+q)),rs)+probe2(id,w1,reflect(-V,normalize(N2-q)),rs))+.12*(probe2(id,w1,reflect(-V,normalize(N2+q*2.)),rs)+probe2(id,w1,reflect(-V,normalize(N2-q*2.)),rs));} // brushed metal: light is drawn out into streaks across the grain
 #endif
    }
+  if(me>.5)en*=mix(vec3(1.),clamp(B/am,vec3(.45),vec3(4.)),.85*smoothstep(.12,.4,ro));
+#if !defined(OUTSIDE)&&!defined(GLASS)
+  
+  float sk=BR&&uOn>0.?1.-tb:0.;
+  if(sk>0.){en*=mix(1.,clamp(lu/am,.45,2.),uSu.y*sk);so=mix(so,1.,sk*.85);hz=mix(hz,1.,sk*.6);}
+#endif
 #ifdef SSR
   // what stands on or next to this surface, from last frame's picture (reflect.js); the probes fill the rest
-  vec4 ss=vec4(0.);bool lac=uF.w>0.;vec3 Nc=lac?normalize(G+(N-G)*.35):N2;float rc=.16+pr*.35+sc*.4,kb=(1.-smoothstep(.42,.62,ro))*(1.-smoothstep(12.,28.,cv));
+  vec4 ss=vec4(0.);bool lac=uF.w>0.;vec3 Nc=lac?normalize(G+(N-G)*.35):N2;float rc=.16+pr*.35+sc*.4,kb=(BR?.75*(1.-smoothstep(.24,.42,uP.x*.45)):1.-smoothstep(.42,.62,ro))*(1.-smoothstep(12.,28.,cv));
   // only where it can be seen: metal, lacquer, tops that things stand on, and anything at a flat angle; never far away
   float vis=max(max(Fr.r,Fr.g),lac?(.04+.96*pow(1.-clamp(dot(Nc,V),0.,1.),5.))*uF.w:0.)*(G.y>.7?2.2:1.)*smoothstep(11.,8.,length(E));
-  if((lac||kb>0.)&&vis>uSrT){ss=srGather(vP,Nc,V,G,lac?rc:ro)*smoothstep(uSrT,uSrT*1.5,vis);en=en*(1.-ss.a*kb)+ss.rgb*kb;so=mix(so,mix(.55,1.,smoothstep(.03,.30,o)),ss.a*kb);hz=mix(hz,1.,ss.a*kb);}
+  if((lac||kb>0.)&&vis>uSrT){
+#ifdef RT_REFL
+    vec4 rt=lac||uTr.w<=0.?rtGet(lac?Nc:normalize(G+(N-G)*.3),G):vec4(0.);if(rt.a<.99) // brushed steel keeps the screen rays: its grain is finer than a half-size pixel
+#endif
+    ss=srGather(vP,Nc,V,G,lac?rc:ro)*smoothstep(uSrT,uSrT*1.5,vis);
+#ifdef RT_REFL
+    ss=mix(ss,vec4(lac?rt.rgb:rt.rgb+max(en-rt.rgb,0.)*uRtM,1.),rt.a); // plain metal: where the ray finds only darkness, a part of the room's light stays
+#endif
+    en=en*(1.-ss.a*kb)+ss.rgb*kb;so=mix(so,mix(.55,1.,smoothstep(.03,.30,o)),ss.a*kb);hz=mix(hz,1.,ss.a*kb);}
+#endif
+#if !defined(OUTSIDE)&&!defined(GLASS)
+  if(sk>0.)en=mix(en,B*uSu.z*
+#ifdef HQ
+   1.,uSu.x*sk);
+#else
+   .92,min(uSu.x*2.4,1.)*sk);
+#endif
+  if(tb>0.){vec3 wq=vec3(1.,.3,1.);en=mix(en,en*(.13+1.0*smoothstep(.30,.88,nv))+vec3(dot(B,vec3(.33))+.15)*2.6*pow(max(dot(normalize(R*wq),normalize(sunW*wq)),0.),26.),tb);} // dark flanks: a tube mirrors the dark floor and furniture beside it, more than a room probe knows; and one thin line from the windows, as strong as the light here
+  if((BR||me>.7)&&uOn>0.)en=mix(en,vec3(dot(en,vec3(.3,.59,.11))),uSg.x)*uSl;
 #endif
 #ifdef FLOOR
   { // mirror picture of the room (post.js): sharp where things touch the floor, softer with their height (alpha of reflMap)
@@ -220,10 +285,22 @@ void main(){
 #else
     const int NA=3,NB=4;
 #endif
+#ifdef RT_REFL
+    vec4 rt=rtGet(normalize(G+(N-G)*.3),G);if(rt.a<.99){
+#endif
     for(int i=0;i<NA;i++){float q=an+float(i)*2.39996;vec4 t=textureLod(reflMap,ru+vec2(cos(q),sin(q))*sq*sqrt((float(i)+.3)/float(NA))*c0,0.);float n=1.-smoothstep(.12,.75,t.a);a0+=min(t.rgb,vec3(6.))*n;k0+=n;}
     for(int i=0;i<NB;i++){float q=an*1.7+float(i)*2.39996;vec4 t=textureLod(reflMap,ru+vec2(cos(q),sin(q))*sq*sqrt((float(i)+.5)/float(NB))*c1,ld);float n=smoothstep(.05,.7,t.a)+.02;a1+=min(t.rgb,vec3(6.))*n;k1+=n;}
+#ifdef RT_REFL
+    }
+#endif
     vec3 rc=mix(a1/k1,a0/max(k0,1e-4),k0/float(NA));
+#ifdef RT_REFL
+    rc=mix(rc,rt.rgb,rt.a);k0*=1.-rt.a;float fs=smoothstep(.2,.5,ro),fg=mix(1.,uRtF.x*mix(1.,.8,fs)/mix(1.15,.62,fs),rt.a); // the seal lies evenly: worn and trowelled places change how sharp it reflects, hardly how much
+#endif
     float near=k0/float(NA),fk=(uFl.x+(uFl.y-uFl.x)*pow(1.-nv,uFl.z)+.07*near)*mix(1.15,.62,smoothstep(.2,.5,ro)); // resin over trowelled concrete; what the seal reflects no longer reaches the concrete, so dark legs darken it
+#ifdef RT_REFL
+    fk=min(fk*fg,.85);
+#endif
     Fr=mix(Fr,vec3(fk),reflOn);en=mix(en,rc,reflOn);so=mix(so,max(so,mix(.4,.85,smoothstep(.04,.35,o))),reflOn);df*=1.-Fr.g;}
 #endif
   vec3 sp=en*Fr*so*hz;
@@ -255,7 +332,11 @@ void main(){
 #ifdef HQ
   en=en*.58+.42*probe2(id,w1,reflect(-V,normalize(N+vec3(.007,.030,.007))),ro); // the second pane is never quite parallel: a faint copy beside every reflection
 #endif
-  en*=1.+uGl.x*smoothstep(1.2,4.5,max(en.r,en.g)); // lamps are clipped in the probe: give their mirror images back the strength of a bulb
+  en*=1.+uGl.x*smoothstep(1.2,4.5,max(en.r,en.g));
+#ifdef RT_REFL
+  {vec4 rp=rtPane(G);en=mix(en,rp.rgb,rp.a);}
+#endif
+  // lamps are clipped in the probe: give their mirror images back the strength of a bulb
 #endif
   float hzg=pr*.10+sc*.10;
 #ifdef PANE
@@ -287,15 +368,16 @@ export function build(scene,{L,tex,B},maxAniso,quality=1){
   for(const n in tex)tex[n].anisotropy=Math.min(maxAniso,8);tex.detail.anisotropy=2;
   for(const k in L.lm){const t=tex['lm_'+k];for(const q of[t,tex['ld_'+k]]){q.wrapS=q.wrapT=T.ClampToEdgeWrapping;q.anisotropy=2;q.generateMipmaps=false;q.minFilter=T.LinearFilter}t.generateMipmaps=false;t.minFilter=T.LinearFilter}
   (L.probes||PROBES).slice(0,NP).forEach(([p,a,b],i)=>{U.uPp.value[i].copy(v3(p));const A=v3(a),B=v3(b);U.uPa.value[i].copy(A).min(B);U.uPb.value[i].copy(A).max(B)});
-  const zone=z=>{const q=(L.probes||PROBES).slice(0,NP).map((p,i)=>p[3]===z?i:-1).filter(i=>i>=0);return q.length?new T.Vector2(q[0],q[q.length-1]+1):new T.Vector2(0,1)}; // probes of a zone stand together in the list
+  const zone=(z,st)=>{const q=(L.probes||PROBES).slice(0,NP).map((p,i)=>p[3]===z&&(st||!p[4])?i:-1).filter(i=>i>=0);return q.length?new T.Vector2(q[0],q[q.length-1]+1):new T.Vector2(0,1)}; // probes of a zone stand together in the list
   const mat=c=>{const id=c.m+c.lit+(c.k||c.g)+c.z,lk=c.k||c.g;if(mats[id])return mats[id];const d={...DEF,...L.mats[c.m]},out=c.g==='out';if(/_glass$/.test(c.m)&&!d.t)d.glass=.05; // clock glass: life.js lights the dial behind it
     
-    const s=d.s||.45,w=Array.isArray(d.w)?d.w:[d.w||d.s||1,d.w||d.s||1],gl=!!d.glass,df={};const hq={ssr:0};if(gl)df.GLASS=1;if(c.g==='glass')df.PANE=1;else if(out)df.OUTSIDE=1;if(d.refl)df.FLOOR=1;if(d.alpha===2)df.CUT=1;if(d.btl)df.BOTTLE=1;if(d.thick&&gl)df.THICK=d.thick.toFixed(4);if(c.lit==='lm')df.LM=1;if(c.lit==='v')df.VL=1;if(d.b)df.SHAPE=1;if(!out&&!d.refl&&!d.sheen&&!d.shade&&!d.leaf&&!d.liq&&!d.btl&&(gl||d.coat||d.m||(d.rough??.5)<.6||/wood|oak|stone|leather/.test(d.d||''))){hq.ssr=d.coat?2:1}
+    const s=d.s||.45,w=Array.isArray(d.w)?d.w:[d.w||d.s||1,d.w||d.s||1],gl=!!d.glass,df={};const hq={ssr:0};if(gl)df.GLASS=1;if(c.g==='glass')df.PANE=1;else if(out)df.OUTSIDE=1;if(d.refl)df.FLOOR=1;else if(c.lit==='lm'&&!gl&&L.contact&&tex.contact)df.TOPS=1;if(d.alpha===2)df.CUT=1;if(d.btl)df.BOTTLE=1;if(d.thick&&gl)df.THICK=d.thick.toFixed(4);if(c.lit==='lm')df.LM=1;if(c.lit==='v')df.VL=1;if(d.b)df.SHAPE=1;df.BR=d.brush>0?'(uTr.w>0.)':'false';if(!out&&!d.refl&&!d.sheen&&!d.shade&&!d.leaf&&!d.liq&&!d.btl&&(gl||d.coat||d.m||(d.rough??.5)<.6||/wood|oak|stone|leather/.test(d.d||''))){hq.ssr=d.coat?2:1}
     const e=d.e||[0,0,0,0],data=dkey(d),screen=/^(screens?|exit)$/.test(c.m);
     const un={...U,tC:{value:d.t?tex[d.t]:white},tD:{value:data?tex[data]:plain},tM:{value:tex.detail},tG:{value:d.g?tex[d.g]:tex.detail},uG:{value:new T.Vector2(d.g?d.gt:0,d.g?d.gr:0)},uC:{value:screen?new T.Color(e[3],e[3],e[3]):new T.Color(d.c)},uE:{value:screen?new T.Color(0,0,0):new T.Color(e[0],e[1],e[2]).multiplyScalar(e[3])},
       uP:{value:new T.Vector4(d.rough??(data?1:.5),d.m||0,data?d.k:0,d.g?0:d.micro*.12)},uD:{value:new T.Vector4(d.micro,1/d.mt,1/(d.mm||(d.print>.3?.42:1.7)),d.print)},uF:{value:new T.Vector4(d.scuff,d.wear,d.sheen,d.coat)},uTr:{value:new T.Vector4(d.leaf,s,d.liq,d.brush)},
-      uU:{value:d.s?new T.Vector2(d.s/w[0],d.s/w[1]):new T.Vector2(1,1)},uK:{value:new T.Vector3(s,d.glass||0,d.shade)},tWr:{value:tex.wear||null},uWq:{value:L.wear&&tex.wear?[...L.wear.lo,...L.wear.sz]:[0,0,0,0]},uZ:{value:zone(c.z)},uL:{value:c.lit==='lm'?L.lm[lk]:L.maxLit},tL:{value:c.lit==='lm'?tex['lm_'+lk]:null},tCt:{value:tex.contact||null},uCq:{value:L.contact?[...L.contact.lo,...L.contact.sz]:[0,0,0,0]},tLd:{value:c.lit==='lm'?tex['ld_'+lk]:null}};
+      uU:{value:d.s?new T.Vector2(d.s/w[0],d.s/w[1]):new T.Vector2(1,1)},uK:{value:new T.Vector3(s,d.glass||0,d.shade)},tWr:{value:tex.wear||null},uWq:{value:L.wear&&tex.wear?[...L.wear.lo,...L.wear.sz]:[0,0,0,0]},uZ:{value:zone(c.z,d.brush>0)},uSl:{value:d.brush>0?SL.all*(SL[c.g]??1):1},uL:{value:c.lit==='lm'?L.lm[lk]:L.maxLit},tL:{value:c.lit==='lm'?tex['lm_'+lk]:null},tCt:{value:tex.contact||null},uCq:{value:L.contact?[...L.contact.lo,...L.contact.sz]:[0,0,0,0]},tLd:{value:c.lit==='lm'?tex['ld_'+lk]:null}};
     if(d.b){un.tS={value:tex[d.b]};un.uS={value:new T.Vector4(d.sp??0,d.rw??.5,d.oc??.5,0)};un.uTh={value:new T.Vector3(...(d.th||[.3,.2,.1]))}}
+    if(d.worn){un.tWn={value:tex.worn};un.uWn={value:new T.Vector4(...d.worn)}}
     const m=new T.ShaderMaterial({name:c.m,vertexShader:VS,fragmentShader:FS,uniforms:un,defines:df,side:d.two||gl?T.DoubleSide:T.FrontSide,forceSinglePass:true});
     if(gl){m.transparent=true;m.depthWrite=false;m.blending=T.CustomBlending;m.blendSrc=T.OneFactor;m.blendDst=T.OneMinusSrcAlphaFactor;m.blendSrcAlpha=T.ZeroFactor;m.blendDstAlpha=T.OneFactor}
     m.userData={zone:c.z,lk,d,...hq};if(!out||d.t)m.userData.plain={uuid:m.uuid,isMeshStandardMaterial:true,transparent:gl,side:m.side,color:un.uC.value,map:d.t?tex[d.t]:null,alphaTest:d.alpha===2?.45:0,lightMap:c.lit==='lm'?tex['lm_'+lk]:null,lightMapIntensity:c.lit==='lm'?L.lm[lk]*PI:1,emissive:un.uE.value,emissiveIntensity:1}; // what post.js needs for its cheap mirror and sun-map versions
@@ -313,10 +395,10 @@ export function build(scene,{L,tex,B},maxAniso,quality=1){
     const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(p,3));g.setAttribute('normal',new T.InterleavedBufferAttribute(new T.InterleavedBuffer(nr,4),3,0,true));g.setAttribute('uv',new T.BufferAttribute(uv,2));
     if(l2)g.setAttribute('uv1',new T.BufferAttribute(l2,2,true));if(lt){g.setAttribute('lit',new T.InterleavedBufferAttribute(new T.InterleavedBuffer(lt,4),3,0,true));g.setAttribute('ldir',new T.InterleavedBufferAttribute(new T.InterleavedBuffer(ld,4),3,0,true))}
     g.setIndex(new T.BufferAttribute(n<65536?new Uint16Array(new Uint32Array(ib.buffer)):new Uint32Array(ib.buffer),1));
-    const m=new T.Mesh(g,mat(c));m.matrixAutoUpdate=false;m.userData=c;if(m.material.transparent)m.renderOrder=c.g==='glass'?5:6;scene.add(m);return m};
+    const m=new T.Mesh(g,mat(c));m.matrixAutoUpdate=false;m.userData=c;if(c.g==='out')m.onBeforeRender=(a,b,q)=>{U.uOv.value=eye(q)};if(STREET.test(c.m)){const u=m.material.uniforms.uC.value,d=m.material.userData,o=d.c0||(d.c0=u.clone());m.onBeforeRender=(a,b,q)=>u.copy(o).multiplyScalar(eye(q)?1:OV.T)}if(m.material.transparent)m.renderOrder=c.g==='glass'?5:6;scene.add(m);return m};
   for(const c of L.chunks)groups[c.g].push(add(c,B));
   tex.sky.mapping=T.EquirectangularReflectionMapping;tex.sky.wrapT=T.ClampToEdgeWrapping;
-  const sky=new T.Mesh(new T.SphereGeometry(180,64,32),new T.MeshBasicMaterial({map:tex.sky,side:T.BackSide,color:new T.Color(6.2,6.2,6.2),depthWrite:false,fog:false}));sky.scale.x=-1;sky.renderOrder=-1;
+  const sky=new T.Mesh(new T.SphereGeometry(180,64,32),new T.MeshBasicMaterial({map:tex.sky,side:T.BackSide,color:new T.Color(6.2,6.2,6.2),depthWrite:false,fog:false}));sky.scale.x=-1;sky.renderOrder=-1;const skm=sky.material;sky.onBeforeRender=(x,y,q)=>skm.color.setScalar(eye(q)?6.2:6.2*OV.P);
   { // same equirect convention as the bake: u = atan2(z,x)/2pi + .5
     const g=sky.geometry,p=g.attributes.position,u=g.attributes.uv;sky.scale.x=1;
     const idx=g.index?g.toNonIndexed():g,q=idx.attributes.position,w=new Float32Array(q.count*2);
@@ -325,7 +407,7 @@ export function build(scene,{L,tex,B},maxAniso,quality=1){
     idx.setAttribute('uv',new T.BufferAttribute(w,2));sky.geometry=idx}
   let setPark=null;if(L.park){ // the park behind the windows: a sharp picture on a round wall, so trees shift and shrink as you walk; the sky ball stays behind it
     let t=[parkT(L.park,quality),L.park.t,L.park.lo].find(k=>tex[k]);const p=L.park,{c,r,el,off,k}=p,n=96,m=20,P=[],Q=[],I=[];for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){const a=i/n*2*PI,e=(el[0]+(el[1]-el[0])*j/m)*PI/180;P.push(c[0]+r*Math.cos(a),c[1]+r*Math.tan(e),c[2]+r*Math.sin(a));Q.push(a/PI+off,j/m);if(i<n&&j<m){const q=j*(n+1)+i;I.push(q,q+1,q+n+1,q+1,q+n+2,q+n+1)}}
-    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(P,3));g.setAttribute('uv',new T.Float32BufferAttribute(Q,2));g.setIndex(I);tex[t].wrapT=T.ClampToEdgeWrapping;const b=new T.Mesh(g,new T.MeshBasicMaterial({map:tex[t],side:T.DoubleSide,color:new T.Color(k,k,k),fog:false}));b.renderOrder=2;b.layers.enable(1);b.userData={m:'park'};sky.add(b);
+    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(P,3));g.setAttribute('uv',new T.Float32BufferAttribute(Q,2));g.setIndex(I);tex[t].wrapT=T.ClampToEdgeWrapping;const b=new T.Mesh(g,new T.MeshBasicMaterial({map:tex[t],side:T.DoubleSide,color:new T.Color(k,k,k),fog:false}));b.renderOrder=2;b.layers.enable(1);b.userData={m:'park'};const bm=b.material;b.onBeforeRender=(x,y,q)=>bm.color.setScalar(eye(q)?k:k*OV.P);sky.add(b);
     let want=t;setPark=q=>{const n=parkT(p,q);if(n===want)return;want=n;if(n===t)return;new T.TextureLoader().loadAsync('tex/'+n+'.webp').then(x=>{if(want!==n||n===t){x.dispose();return}const o=tex[t];x.flipY=true;x.wrapS=o.wrapS;x.wrapT=o.wrapT;x.colorSpace=o.colorSpace;x.anisotropy=o.anisotropy;b.material.map=tex[n]=x;delete tex[t];t=n;o.dispose()}).catch(()=>{want=t})}} // the other size comes when the player changes the level; the old one leaves the card
   scene.add(sky);groups.sky=sky;detail(Object.values(mats),quality);const W={groups,mats:Object.values(mats),sun,tex,maxAniso,setQuality:q=>setPark?.(q),add:(c,B)=>{const n=Object.keys(mats).length,m=add(c,B);if(Object.keys(mats).length>n)W.mats.push(m.material);return m},forget:l=>{for(const k in mats)if(l.includes(mats[k]))delete mats[k]}};return W
 }
@@ -342,12 +424,12 @@ export function probes(R,scene,W,hide=[]){
       vec3 A=normalize(abs(N.y)<.9?cross(N,vec3(0.,1.,0.)):cross(N,vec3(1.,0.,0.))),C=cross(N,A),s=vec3(0.);float a=ro*ro,W=0.;
       for(int i=0;i<64;i++){float f=(float(i)+.5)/64.,p=float(i)*2.3999632,ct=sqrt((1.-f)/(1.+(a*a-1.)*f)),st=sqrt(1.-ct*ct);vec3 H=A*cos(p)*st+C*sin(p)*st+N*ct,L=2.*ct*H-N;float nl=dot(N,L);if(nl<=0.)continue;
         float d=ct*ct*(a*a-1.)+1.,pdf=a*a/(3.14159*d*d)*.25,l=max(.5*log2(1./(64.*pdf)/(12.566/393216.))+.7,0.);s+=min(textureLod(t,L,l).rgb,vec3(25.))*nl;W+=nl;}
-      gl_FragColor=vec4(s/W,1.);}`})),qs=new T.Scene(),qc=new T.OrthographicCamera();q.frustumCulled=false;qs.add(q);const ac=R.autoClear;let env;
+      gl_FragColor=vec4(s/W,1.);}`})),qs=new T.Scene(),qc=new T.OrthographicCamera();q.frustumCulled=false;qs.add(q);const ac=R.autoClear;let env;OV.probe=true;
   for(let i=0;i<NP;i++){cc.position.copy(U.uPp.value[i]);cc.updateMatrixWorld();cc.update(R,scene);
     if(!i){const pm=new T.PMREMGenerator(R);env=pm.fromCubemap(cube.texture).texture;pm.dispose()}
     for(let m=0;m<MIPS;m++){const s=PSZ>>m;q.material.uniforms.sz.value=s;const l=m/6;q.material.uniforms.ro.value=m?3-Math.sqrt(9-5*l):0;arr.viewport.set(0,0,s,s);arr.scissor.set(0,0,s,s);R.setRenderTarget(arr,i,m);R.render(qs,qc)}
     q.material.uniforms.sz.value=32;q.material.uniforms.ro.value=-1;R.setRenderTarget(shp);R.render(qs,qc);R.readRenderTargetPixels(shp,0,0,32,32,px); // average light and the side it comes from
     let a=0,x=0,y=0,z=0,w=0;for(let j=0;j<32;j++)for(let k=0;k<32;k++){let u=k/31*2-1,v=j/31*2-1,h=1-Math.abs(u)-Math.abs(v);if(h<0){const t=u;u=(1-Math.abs(v))*(u>=0?1:-1);v=(1-Math.abs(t))*(v>=0?1:-1)}const n=Math.hypot(u,h,v),o=(j*32+k)*4,g=px[o]*.3+px[o+1]*.59+px[o+2]*.11,e=1/(n*n*n);a+=g*e;x+=g*u/n*e;y+=g*h/n*e;z+=g*v/n*e;w+=e}
     U.uPs.value[i].set(a/w,2*x/w,2*y/w,2*z/w)}
-  R.setRenderTarget(rt0);R.toneMapping=tm;R.autoClear=ac;U.uPr.value=arr.texture;U.uOn.value=1;U.reflMap.value=rm;U.reflOn.value=ro;off.forEach((o,i)=>o.visible=was[i]);cube.dispose();shp.dispose();q.material.dispose();return env;
+  R.setRenderTarget(rt0);R.toneMapping=tm;R.autoClear=ac;U.uPr.value=arr.texture;U.uOn.value=1;U.reflMap.value=rm;U.reflOn.value=ro;off.forEach((o,i)=>o.visible=was[i]);cube.dispose();shp.dispose();q.material.dispose();OV.probe=false;return env;
 }
