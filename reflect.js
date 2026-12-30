@@ -3,7 +3,7 @@
 // each surface keeps its own roughness, and a reflection can show another reflection. Where the picture has no answer the box-projected probes of world.js stay.
 import * as T from 'three';
 const noG=new T.DataTexture(new Uint32Array(4),1,1,T.RGBAIntegerFormat,T.UnsignedIntType);noG.internalFormat='RGBA32UI';noG.needsUpdate=true; // stands in until the rays are ready
-export const SR={uSrC:{value:null},uSrZ:{value:null},uSrM:{value:new T.Matrix4()},uSrS:{value:new T.Vector4(1,1,1,1)},uSrP:{value:new T.Vector4(0,1,0,0)},uSrN:{value:16},uSrT:{value:.055},uRtC:{value:noG},uRtPc:{value:null},uRtPg:{value:noG},uRtS:{value:new T.Vector4(1,1,1,1)},uRtOn:{value:0},uRtF:{value:new T.Vector2(1.25,.32)},uRtM:{value:.4}};
+export const SR={uSrC:{value:null},uSrZ:{value:null},uSrM:{value:new T.Matrix4()},uSrS:{value:new T.Vector4(1,1,1,1)},uSrP:{value:new T.Vector4(0,1,0,0)},uSrN:{value:16},uSrT:{value:.055},uRtC:{value:noG},uRtPc:{value:null},uRtPg:{value:noG},uRtS:{value:new T.Vector4(1,1,1,1)},uRtOn:{value:0},uRtF:{value:new T.Vector2(1.25,.32)},uRtM:{value:.4},uRtK:{value:new T.Vector3(11.5,99,99)}};
 // uSrS: used part of colour (xy) and depth (zw). uSrP: x strength 0..1, y half-size pixels per metre at 1 m, z highest mip, w noise frame. uSrN steps, uSrT how strong a reflection must be to be worth a ray
 export const SSR_GLSL=`
 #ifdef HQ
@@ -44,7 +44,7 @@ vec4 srGather(vec3 P,vec3 N,vec3 V,vec3 G,float ro){vec4 o=vec4(0.);if(uSrP.x<=0
 `;
 // traced reflections (rt.js, Ultra only): the four nearest half-size results, weighed by how well their surface fits this pixel
 export const RT_GLSL=`
-uniform highp usampler2D uRtC;uniform vec4 uRtS;uniform float uRtOn,uRtM;uniform vec2 uRtF; // uRtF: strength and roughness of the seal on the floor
+uniform highp usampler2D uRtC;uniform vec4 uRtS;uniform float uRtOn,uRtM;uniform vec2 uRtF;uniform vec3 uRtK;float rtFar(float d,float k){return 1.-smoothstep(.8,.98,d/k);} // uRtF: strength and roughness of the seal on the floor
 vec3 rtN(vec2 o){vec3 d=vec3(o.x,1.-abs(o.x)-abs(o.y),o.y);if(d.y<0.)d.xz=(1.-abs(d.zx))*vec2(d.x>=0.?1.:-1.,d.z>=0.?1.:-1.);return normalize(d);}
 vec4 rtGet(vec3 N,vec3 G){if(uRtOn<=0.)return vec4(0.);float z=1./gl_FragCoord.w;vec2 q=gl_FragCoord.xy*.5-.5;ivec2 b=ivec2(floor(q)),mx=ivec2(uRtS.xy/uRtS.zw+.5)-1;vec2 f=q-vec2(b);vec4 s=vec4(0.);float W=1e-5,W0=1e-5;
   for(int i=0;i<16;i++){ivec2 k=ivec2(i&3,i>>2)-1;vec2 e=abs(vec2(k)-f);if(max(e.x,e.y)>=1.6)continue;ivec2 p=clamp(b+k,ivec2(0),mx);uvec4 g=texelFetch(uRtC,p,0);if(g.z==0u)continue;vec3 c=vec3(unpackHalf2x16(g.x),unpackHalf2x16(g.w).x);float dz=abs(uintBitsToFloat(g.z)-z)/z;

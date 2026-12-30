@@ -257,7 +257,7 @@ void main(){
   float vis=max(max(Fr.r,Fr.g),lac?(.04+.96*pow(1.-clamp(dot(Nc,V),0.,1.),5.))*uF.w:0.)*(G.y>.7?2.2:1.)*smoothstep(11.,8.,length(E));
   if((lac||kb>0.)&&vis>uSrT){
 #ifdef RT_REFL
-    vec4 rt=lac||uTr.w<=0.?rtGet(lac?Nc:normalize(G+(N-G)*.3),G):vec4(0.);if(rt.a<.99) // brushed steel keeps the screen rays: its grain is finer than a half-size pixel
+    vec4 rt=lac||uTr.w<=0.?rtGet(lac?Nc:normalize(G+(N-G)*.3),G):vec4(0.);rt.a*=rtFar(length(E),lac?uRtK.z:uRtK.x);if(rt.a<.99) // brushed steel keeps the screen rays: its grain is finer than a half-size pixel
 #endif
     ss=srGather(vP,Nc,V,G,lac?rc:ro)*smoothstep(uSrT,uSrT*1.5,vis);
 #ifdef RT_REFL
@@ -334,7 +334,7 @@ void main(){
 #endif
   en*=1.+uGl.x*smoothstep(1.2,4.5,max(en.r,en.g));
 #ifdef RT_REFL
-  {vec4 rp=rtPane(G);en=mix(en,rp.rgb,rp.a);}
+  {vec4 rp=rtPane(G);en=mix(en,rp.rgb,rp.a*rtFar(length(cameraPosition-vP),uRtK.y));}
 #endif
   // lamps are clipped in the probe: give their mirror images back the strength of a bulb
 #endif

@@ -139,7 +139,7 @@ function plainPixels(d,W,H,bc7){const ch=bc7?4:2,o=new Uint8Array(W*H*ch),bw=Mat
     else for(let c=0;c<2;c++){const a=c*64;p[0]=bits(a,8);p[1]=bits(a+8,8);for(let j=2;j<8;j++)p[j]=((8-j)*p[0]+(j-1)*p[1])/7;for(let j=0;j<16;j++)put(j,c,p[bits(a+16+3*j,3)]+.5)}}
   return o}
 // ---------------------------------------------------------------- on and off
-let on=false,run=0,busy=null,stop=null,tex={},old=new Map(),undo=null;const wait=()=>new Promise(r=>setTimeout(r,0));
+let on=false,run=0,busy=null,stop=null,tex={},old=new Map(),undo=null;const wait=()=>new Promise(r=>setTimeout(r,0)),pic=()=>new Promise(r=>{let d=0;const f=()=>{if(!d++)r()};requestAnimationFrame(()=>setTimeout(f,0));setTimeout(f,40)}); // pic: one slice of work per picture
 export const state={on:false,bytes:0,ms:0,left:[]};
 const free=()=>{for(const k in tex)tex[k].dispose();tex={};state.bytes=0};
 export function set(want,C){want=!!want;if(want===on)return busy||Promise.resolve();on=want;const id=++run;stop?.abort();stop=null;
@@ -161,11 +161,15 @@ async function enter(id,{R,scene,cam,W,L,at}){const t0=performance.now(),ac=stop
   for(const m of mats){const j=make(m);if(!j)continue;const{fs,un}=j;
     const q=new T.ShaderMaterial({name:m.name,vertexShader:m.vertexShader,fragmentShader:fs,uniforms:{...m.uniforms,...un},defines:{...m.defines},side:m.side,forceSinglePass:m.forceSinglePass,transparent:m.transparent,depthWrite:m.depthWrite});q.onBeforeCompile=m.onBeforeCompile;q.customProgramCacheKey=m.customProgramCacheKey;jobs.push({m,fs,un,q});
     for(const{o}of by.get(m)||[]){const e=o.isInstancedMesh?new T.InstancedMesh(o.geometry,q,1):new T.Mesh(o.geometry,q);if(e.isInstancedMesh&&o.instanceColor)e.instanceColor=o.instanceColor;e.receiveShadow=o.receiveShadow;e.castShadow=o.castShadow;tmp.add(e)}}
-  const rt=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType}),keep=[R.getRenderTarget(),R.toneMapping];R.toneMapping=T.NoToneMapping;R.setRenderTarget(rt);const ready=R.compileAsync(tmp,cam,scene);R.setRenderTarget(keep[0]);R.toneMapping=keep[1];await ready;rt.dispose();
+  const rt=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType}),keep=[R.getRenderTarget(),R.toneMapping];// a few at a time: all at once stopped the game for up to 0.4 s on the first visit. Then every one is drawn once out of sight, because the driver finishes a shader only at its first use
+  R.toneMapping=keep[1];{const parts=[...tmp.children],ws=[],far=new T.PerspectiveCamera();far.position.set(0,5000,0);far.lookAt(0,9000,1);far.updateMatrixWorld();let c0=performance.now();const inRt=f=>{const r0=R.getRenderTarget(),tm=R.toneMapping,ac=R.autoClear;R.toneMapping=T.NoToneMapping;R.autoClear=false;R.setRenderTarget(rt);try{f()}finally{R.setRenderTarget(r0);R.toneMapping=tm;R.autoClear=ac}};
+    const own=parts.map(o=>{const b=new T.Scene();o.frustumCulled=false;b.add(o);return b});
+    for(const b of own){inRt(()=>ws.push(R.compileAsync(b,cam,scene)));if(performance.now()-c0>6){await pic();c0=performance.now();if(id!==run)break}}await Promise.all(ws);
+    const seen=new Set(),g2=R.getContext();for(const b of own){if(id!==run)break;const p=R.properties.get(b.children[0].material).currentProgram;if(!p||seen.has(p)||!g2.getProgramParameter(p.program,g2.LINK_STATUS))continue;seen.add(p);inRt(()=>R.render(b,far));g2.flush();await pic()}}rt.dispose();
   const gl=R.getContext(),bad=new Set(R.info.programs.filter(p=>gl.isProgram(p.program)&&!gl.getProgramParameter(p.program,gl.LINK_STATUS)).map(p=>p.name)); // a shader this card refuses must never reach the screen
   if(id!==run){jobs.forEach(j=>j.q.dispose());return drop()}
   // everything is on the card: change all materials between two frames
-  tex=got;for(const{m,fs,un}of jobs){if(bad.has(m.name)){left.add(m.name);continue}put({m,fs,un})}
+  tex=got;let nPut=0;for(const{m,fs,un}of jobs){if(id!==run){jobs.forEach(j=>j.q.dispose());return}if(bad.has(m.name)){left.add(m.name);continue}put({m,fs,un});if(++nPut%8===0){await pic()}}if(id!==run)return
   // dense models of the Ultra level may arrive later (W.ultra.piece or W.add): they get the same surfaces before they are first drawn
   const late=m=>{if(old.has(m)||!can(m)||bad.has(m.name.replace(/~u$/,''))||left.has(m.name))return;const j=make(m);if(j)put(j)};every().forEach(late);
   const back=[];for(const[o,n]of[[W,'add'],[W.ultra,'piece']])if(o?.[n]){const f=o[n];o[n]=(...a)=>{const q=f(...a);if(q?.material)late(q.material);return q};back.push(()=>{o[n]=f})}undo=()=>{back.forEach(f=>f());undo=null}

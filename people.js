@@ -196,6 +196,8 @@ function rounder(g,M,tol,passes=2){
       const y=[0,1,2].map(k=>iv[k*3]*x[0]+iv[k*3+1]*x[1]+iv[k*3+2]*x[2]),ny=[0,1,2].map(k=>iv[k*3]*nn[0]+iv[k*3+1]*nn[1]+iv[k*3+2]*nn[2]),nl=127/(Math.hypot(...ny)||1);for(let k=0;k<3;k++){P[v*4+k]=Math.max(0,Math.min(65535,Math.round((y[k]-LO[k])/EX[k]*65535)));R[v*4+k]=Math.round(ny[k]*nl)}});
     n=n2;T=T2}
   return{P,A,U,R,Bn,W,L,I:Uint32Array.from([...T,...H]),nh,n}}
+// the same beside the game, on another core: at the switch to Ultra it stopped the picture for 0.15 s, twice
+const rounderW=(g,M,tol)=>new Promise(ok=>{const own=()=>ok(rounder(g,M,tol));let u;try{u=URL.createObjectURL(new Blob([`const EX=${JSON.stringify(EX)},LO=${JSON.stringify(LO)};${rounder};onmessage=e=>postMessage(rounder(...e.data))`],{type:'text/javascript'}));const w=new Worker(u),end=()=>{w.terminate();URL.revokeObjectURL(u)};w.onmessage=e=>{end();ok(e.data)};w.onerror=e=>{e.preventDefault?.();end();own()};w.postMessage([g,M,tol])}catch{own()}});
 // how far the eye opens for a guest: against a bright wall more, in full sun less
 const LIFT={reader:1.55,denim:1.15,pony:.88};
 // middle of the iris in its picture, its radius, the pupil's share of it
@@ -363,10 +365,10 @@ export async function loadPeople({renderer,level,base='',quality=2,skip=[],progr
         put(t,i,2048,o);await rest()}renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY,t.userData.t);gl.generateMipmap(gl.TEXTURE_2D_ARRAY)}
     catch(e){console.warn('Ultra people: '+e.message);Promise.allSettled(im);gl.deleteTexture(t.userData.t);t=null}
     // the same people with finer strands of hair
-    try{const U=await unz('ultra/people.bin'),[H,f]=head(U);for(const p of H.people){const o=by[p.id];if(!o||!uWant)continue;await rest();o.gn=mkG(rounder(geo(p.lod[0],o.i,U,f),bd.subarray(o.i*TW*4,o.i*TW*4+PB*12),.00030))}}catch(e){console.warn('Ultra people: '+e.message)}
+    try{const U=await unz('ultra/people.bin'),[H,f]=head(U);for(const p of H.people){const o=by[p.id];if(!o||!uWant)continue;await rest();o.gn=mkG(await rounderW(geo(p.lod[0],o.i,U,f),bd.slice(o.i*TW*4,o.i*TW*4+PB*12),.00030))}}catch(e){console.warn('Ultra people: '+e.message)}
     uTex=t;const uu=Object.assign({},un,{eyeU:{value:Array.from({length:16},(_,i)=>new T.Vector4(...(EYE[M.people[i]?.id]||[.51,.52,.13,.27])))}});if(t)uu.datU={value:t};
     uMat=[m0,m1].map(m=>{const u=new T.ShaderMaterial({glslVersion:T.GLSL3,vertexShader:vs,fragmentShader:fs,uniforms:uu,defines:{...m.defines,ULTRA:1,...(t?{UDAT:1}:{})},side:m.side,alphaToCoverage:m.alphaToCoverage});u.forceSinglePass=m.forceSinglePass;return u});
-    const g=new T.Scene(),c=new T.PerspectiveCamera(),q=new T.Mesh(ppl[0].g[1],uMat);q.frustumCulled=false;g.add(q);const rt=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType}),was=renderer.getRenderTarget();renderer.setRenderTarget(rt);const w=renderer.compileAsync(g,c);renderer.setRenderTarget(was);await w;rt.dispose()}
+    const g=new T.Scene(),c=new T.PerspectiveCamera(),q=new T.Mesh(ppl[0].g[1],uMat);q.frustumCulled=false;g.add(q);const rt=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType}),was=renderer.getRenderTarget();renderer.setRenderTarget(rt);const w=renderer.compileAsync(g,c);renderer.setRenderTarget(was);await w;{await rest();const r1=renderer.getRenderTarget(),ac=renderer.autoClear;c.position.set(0,5000,0);c.lookAt(0,9000,1);c.updateMatrixWorld();renderer.autoClear=false;renderer.setRenderTarget(rt);renderer.render(g,c);renderer.setRenderTarget(r1);renderer.autoClear=ac}rt.dispose()} // drawn once out of sight: the driver finishes a shader only at its first use
   function setQuality(q){uWant=q>2;if(uJob)return uJob;if(uWant===!!uMat)return Promise.resolve();if(!uWant){uFree();return Promise.resolve()}
     return uJob=uLoad().then(()=>{uJob=null;if(!uWant)uFree();else for(const o of ppl){o.mesh.material=uMat;o.gu=o.gn||null}},e=>{uJob=null;uFree();console.warn('Ultra people: '+e.message)})}
   const colliders=ppl.map(o=>{const c=Math.cos(o.p.face),s=Math.sin(o.p.face),k=o.p.kind==='stand'?0:.08;return[o.p.x+c*k,o.p.y+s*k,o.p.kind==='stand'?.27:.30]});
